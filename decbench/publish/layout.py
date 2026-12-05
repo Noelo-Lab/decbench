@@ -51,13 +51,13 @@ DEFAULT_CONFIGS = ["sample-set", "large", "unoptimized", "optimized", "inlined",
 _FULL = "full"
 _FULL_DESCRIPTION = "everything — all projects and opt levels (O0 + O2 + O2-noinline)"
 # The dataset mirror of the site's `[decompilers] hidden`. `ventris` (RevEng.AI)
-# and `psalms` (Nemesis) are here for the other reason a column can be
-# unpublishable: they submitted their eval kits on the condition that the
-# decompiled artifacts stay private, and this publisher has no way to ship a
-# column's scores without also copying its `.c` files. The site keeps their
-# scores (only the code bodies are withheld there — `private_artifacts` in
-# rendering/content/decompilers.toml); the dataset drops the columns outright.
-EXCLUDED_DECOMPILERS: tuple[str, ...] = ("ventris", "psalms")
+# is here for the other reason a column can be unpublishable: it was submitted
+# on the condition that the decompiled artifacts stay private, and this
+# publisher has no way to ship a column's scores without also copying its `.c`
+# files. The site keeps its scores (only the code bodies are withheld there —
+# `private_artifacts` in rendering/content/decompilers.toml); the dataset drops
+# the column outright.
+EXCLUDED_DECOMPILERS: tuple[str, ...] = ("ventris",)
 
 Logger = Callable[[str], None]
 

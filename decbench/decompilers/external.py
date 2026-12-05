@@ -102,6 +102,12 @@ EXTERNAL_DECOMPILERS: tuple[ExternalSpec, ...] = (
         url="",
         version="refine6t",
     ),
+    ExternalSpec(
+        id="similarity",
+        display_name="Similarity",
+        url="https://simil.ar",
+        version="5f5f7bfe7bf",
+    ),
 )
 
 

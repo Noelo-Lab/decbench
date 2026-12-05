@@ -73,6 +73,7 @@ _REEVAL_DEFAULTS = (
     "fission",
     "ventris",
     "psalms",
+    "similarity",
 )
 
 

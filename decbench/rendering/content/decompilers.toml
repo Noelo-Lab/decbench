@@ -121,7 +121,14 @@ private_artifacts = true
 id = "psalms"
 display_name = "Psalms"
 license = "closed-source"
-private_artifacts = true
+logo = true
+
+[[decompiler]]
+id = "similarity"
+display_name = "Similarity"
+url = "https://simil.ar"
+license = "closed-source"
+logo = true
 
 [[decompiler]]
 id = "claude-code"
