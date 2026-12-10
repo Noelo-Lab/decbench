@@ -119,7 +119,8 @@ private_artifacts = true
 
 [[decompiler]]
 id = "psalms"
-display_name = "Psalms"
+display_name = "Nemesis"
+url = "https://nemesiscyber.io/"
 license = "closed-source"
 logo = true
 

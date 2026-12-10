@@ -98,8 +98,8 @@ EXTERNAL_DECOMPILERS: tuple[ExternalSpec, ...] = (
     ),
     ExternalSpec(
         id="psalms",
-        display_name="Psalms",
-        url="",
+        display_name="Nemesis",
+        url="https://nemesiscyber.io/",
         version="refine6t",
     ),
     ExternalSpec(
