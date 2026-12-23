@@ -222,3 +222,16 @@ def test_driver_drops_the_prototype_import_when_it_breaks_a_required_step(tmp_pa
     project.revng = revng
     assert project.analyze() is True
     assert project.status["skipped_analyses"] == ["import-prototypes-from-db"]
+
+
+@pytest.mark.parametrize("kills,error", [(1, "analysis ran out of memory"), (0, "analysis failed")])
+def test_driver_reports_running_out_of_memory(tmp_path: Path, kills: int, error: str) -> None:
+    project, _calls = _driver_project(tmp_path)
+    events = tmp_path / "memory.events"
+    events.write_text(f"low 0\noom {kills}\noom_kill {kills}\n")
+    type(project).run.__globals__["CGROUP_EVENTS"] = events
+    commands: list[tuple[str, ...]] = []
+    project.revng = lambda *args: bool(commands.append(args))
+    project.run()
+    assert project.status["error"] == error
+    assert (len(commands) == 1) is bool(kills)

@@ -45,6 +45,18 @@ ANALYSES = (
 )
 
 
+CGROUP_EVENTS = Path("/sys/fs/cgroup/memory.events")
+
+
+def oom_kills() -> int:
+    """How many processes the container's memory limit has killed so far."""
+    try:
+        events = dict(line.split() for line in CGROUP_EVENTS.read_text().splitlines())
+    except (OSError, ValueError):
+        return 0
+    return int(events.get("oom_kill", 0))
+
+
 class BudgetExceededError(Exception):
     """The wall-clock budget ran out."""
 
@@ -112,6 +124,8 @@ class Project:
     def analyze(self) -> bool:
         if self.revng("init", self.binary):
             return True
+        if oom_kills():
+            return False
         return self.analyze_stepwise() or self.analyze_stepwise(PROTOTYPE_IMPORT)
 
     def analyze_stepwise(self, *excluded: str) -> bool:
@@ -143,7 +157,8 @@ class Project:
 
     def run(self) -> None:
         if not self.analyze():
-            self.status["error"] = "analysis failed"
+            killed = oom_kills()
+            self.status["error"] = "analysis ran out of memory" if killed else "analysis failed"
             return
         model = self.model()
         starts = [
