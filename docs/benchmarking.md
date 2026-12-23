@@ -6,6 +6,29 @@ overlay → finalize flow that produces the published numbers. Metric internals
 live in [metrics.md](metrics.md); backend internals and how to add a
 decompiler in [decompilers.md](decompilers.md).
 
+## Code entry points
+
+`decbench/cli.py` registers the Click command tree. Command implementations live
+in `decbench/commands/`, grouped by responsibility:
+
+- `benchmark.py`: run, evaluate, evaluate-tree, and project initialization.
+- `registry.py`: list metrics/decompilers and build backend images.
+- `reporting.py`: show scoreboards, render reports, build sites, and capture snapshots.
+- `datasets.py`: save, list, materialize, and download datasets.
+- `evalkit.py`: export evaluation kits and ingest submissions.
+- `analysis.py`: select subsets and find improvement cases.
+
+Keep backend imports inside command callbacks so help and dataset downloads do
+not initialize native tools. Register new top-level commands explicitly in
+`cli.py`; group subcommands stay with their group's implementation.
+
+`pipeline/executor.py` coordinates compile → select binaries → decompile →
+evaluate → build the scoreboard. Binary selection applies the limit before a
+sample drawn with seed 42, then retains matching C/C++ preprocessed sources.
+The scoreboard and report data share the function universe assembled by
+`scoring/function_data_builder.py`. The large-run drivers and canonical overlay
+finalization path below remain separate from this in-process coordinator.
+
 ## Machine environment
 
 - Use the `decbench` virtualenv at `/home/mahaloz/.virtualenvs/decbench`
@@ -445,8 +468,10 @@ and sanitized candidate text and uses published candidate coverage, the old
 the parse mode for each slice. Conflicting evidence aborts the refresh;
 indistinguishable modes remain explicit and are replayed both ways by the
 historical-isomorphism audit.
-The promotion projection always includes the built-in decompilers plus any
-external IDs explicitly named by `DECBENCH_REEVAL_DECOMPILERS`; its exact slice
+The promotion projection always includes `CANONICAL_DECOMPILERS` (every
+published column, external and versioned ones like `codex@gpt-6-astra` included —
+an id missing there loses its GED on a scoped run) plus any IDs explicitly named
+by `DECBENCH_REEVAL_DECOMPILERS`; its exact slice
 set is written to `ged_new.slices.json` and hash-bound into the audit.
 After a complete refresh, `scripts/audit_historical_ged_iso.py <tree>
 [workers]` classifies historical isomorphism for every pair reconstructed as
@@ -517,6 +542,13 @@ DECBENCH_WORKERS=40 \
 
 Notes:
 
+- Step 4 hands every decompiler a stripped copy of each binary
+  (`<opt>/<project>/stripped/`). `binfmt.strip_copy` tries the target's prefixed
+  binutils (`arm-none-eabi-strip`, `i686-w64-mingw32-strip`, ...), then the
+  host `strip`, then `llvm-strip`/`llvm-objcopy` (versioned installs count). It
+  keeps the first copy with no symbol table or debug section left and raises if
+  none is clean. A host `strip` without binutils-multiarch cannot read ARM ELF,
+  so such a host needs one of the other tools.
 - dewolf is slow + BN-based; for it, prefer several concurrent instances on
   disjoint project groups + `DECBENCH_DEWOLF_SHARDS` to saturate cores — see
   the dewolf backend notes. r2dec runs via its Docker image. Resume is

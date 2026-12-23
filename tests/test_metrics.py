@@ -453,13 +453,83 @@ class TestTypeMatchMetric:
         forms = normalize_type("_DWORD")
         assert "int" in forms
 
+    @pytest.mark.parametrize("keyword", ["struct", "union", "enum"])
+    def test_aggregate_type_normalization(self, keyword: str) -> None:
+        from decbench.metrics.type_match import normalize_type
+
+        assert normalize_type(f"{keyword} record_t") & normalize_type("record_t")
+        assert normalize_type(f"const {keyword} ns::record_t *") & normalize_type("record_t*")
+        assert not normalize_type(f"{keyword} record_t") & normalize_type("other_t")
+        assert not normalize_type(f"{keyword} record_t*") & normalize_type("record_t")
+        assert not normalize_type(f"{keyword} record_t**") & normalize_type("record_t*")
+        for name in ("restructured", "unionized", "enum_value"):
+            assert normalize_type(name) == {name}
+
+    def test_qualifier_tokens_at_pointer_boundaries(self) -> None:
+        from decbench.metrics.type_match import normalize_type
+
+        assert "char*" in normalize_type("const char *const")
+        assert "int**" in normalize_type("int *restrict *volatile")
+        for name in ("constant", "unrestricted", "unsigned_type"):
+            assert normalize_type(name) == {name}
+        assert normalize_type("struct") == {"struct"}
+
+    @pytest.mark.parametrize(
+        ("form", "reference"),
+        [("DW_FORM_ref4", 4), ("DW_FORM_ref_addr", 104), ("DW_FORM_ref_sig8", 0xA1B2)],
+    )
+    def test_restrict_die_preserves_typedef_pointer_and_size(
+        self, form: str, reference: int
+    ) -> None:
+        from functools import partial
+        from types import SimpleNamespace
+
+        from elftools.dwarf.die import DIE
+
+        from decbench.metrics.type_match import _parse_type_die
+
+        cu = SimpleNamespace(cu_offset=100)
+        rows = [
+            ("DW_TAG_base_type", {"DW_AT_name": b"int", "DW_AT_byte_size": 4}),
+            ("DW_TAG_pointer_type", {"DW_AT_type": 0, "DW_AT_byte_size": 8}),
+            ("DW_TAG_restrict_type", {"DW_AT_type": 1}),
+            ("DW_TAG_const_type", {"DW_AT_type": 2}),
+            ("DW_TAG_typedef", {"DW_AT_type": 3, "DW_AT_name": b"IntPointer"}),
+            ("DW_TAG_variable", {"DW_AT_type": 4}),
+        ]
+        dies = {
+            cu.cu_offset
+            + index: SimpleNamespace(
+                tag=tag,
+                cu=cu,
+                attributes={
+                    key: SimpleNamespace(value=value, raw_value=value, form="DW_FORM_ref4")
+                    for key, value in attrs.items()
+                },
+            )
+            for index, (tag, attrs) in enumerate(rows)
+        }
+        dwarf = SimpleNamespace(
+            get_DIE_from_refaddr=dies.__getitem__,
+            get_DIE_by_sig8={0xA1B2: dies[104]}.__getitem__,
+        )
+        cu.dwarfinfo = dwarf
+        cu.get_DIE_from_refaddr = dies.__getitem__
+        for die in dies.values():
+            die.get_DIE_from_attribute = partial(DIE.get_DIE_from_attribute, die)
+        variable = dies[105]
+        variable.attributes["DW_AT_type"] = SimpleNamespace(
+            value=reference, raw_value=reference, form=form
+        )
+        assert _parse_type_die(variable) == (["IntPointer", "int*"], 8)
+
     def test_type_match_with_matching_types(self) -> None:
         from decbench.metrics.type_match import TypeMatchMetric
 
         func = FunctionDecompilation(
             name="test",
             address=0x1000,
-            decompiled_code="int x;\nchar y;\nlong long z;\n",
+            decompiled_code="void test(void) { int x; char y; long long z; }",
         )
 
         gt_vars = [
@@ -479,7 +549,7 @@ class TestTypeMatchMetric:
         func = FunctionDecompilation(
             name="test",
             address=0x1000,
-            decompiled_code="int x;\nint y;\n",
+            decompiled_code="void test(void) { int x; int y; }",
         )
 
         gt_vars = [
@@ -497,15 +567,15 @@ class TestTypeMatchMetric:
         func = FunctionDecompilation(
             name="test",
             address=0x1000,
-            decompiled_code="int x;\n",
+            decompiled_code="void test(void) { int x; }",
         )
 
         metric = TypeMatchMetric()
         result = metric.compute_for_function(func, ground_truth_vars=None)
         assert result.value == 0.0
 
-    def test_extract_types_from_code(self) -> None:
-        from decbench.metrics.type_match import extract_types_from_decompiled_code
+    def test_parse_types_from_code(self) -> None:
+        from decbench.metrics.type_match import parse_c_variables
 
         code = """
 int main() {
@@ -515,10 +585,12 @@ int main() {
     return 0;
 }
 """
-        vars = extract_types_from_decompiled_code(code)
-        names = [v["name"] for v in vars]
-        assert "x" in names
-        assert "counter" in names
+        variables = parse_c_variables(code, "main")
+        assert [(v.name, v.type) for v in variables] == [
+            ("x", "int"),
+            ("ptr", "char *"),
+            ("counter", "long long"),
+        ]
 
     def test_offset_exact_match(self) -> None:
         """Structured var at the exact GT offset and type -> perfect."""
@@ -696,6 +768,23 @@ int main() {
                 decompiler_spelling
             ), f"'short int' does not match {decompiler_spelling!r}"
 
+    @pytest.mark.parametrize(
+        ("dwarf", "spellings"),
+        [
+            ("long unsigned int", ("unsigned long", "ulong", "uint64_t", "_QWORD")),
+            ("short unsigned int", ("unsigned short", "ushort", "_WORD")),
+            ("long long unsigned int", ("unsigned long long", "uint64_t")),
+        ],
+    )
+    def test_unsigned_dwarf_names_match_decompiler_spellings(
+        self, dwarf: str, spellings: tuple[str, ...]
+    ) -> None:
+        """GCC puts ``unsigned`` mid-name; stripping it must still map the rest."""
+        from decbench.metrics.type_match import normalize_type
+
+        for spelling in spellings:
+            assert normalize_type(dwarf) & normalize_type(spelling), spelling
+
     def test_binary_calibration_ignores_single_slot_coincidences(self) -> None:
         """All-single-var functions must not elect a spurious nonzero shift."""
         from decbench.metrics.type_match import _calibrate_shift_multi
@@ -808,7 +897,7 @@ int main() {
         func = FunctionDecompilation(
             name="test",
             address=0x1000,
-            decompiled_code="int x;\n",
+            decompiled_code="void test(void) { int x; }",
             variables=[],
         )
         gt_vars = [
@@ -1080,6 +1169,47 @@ int main() {
         tags = {die.tag for cu in dw.iter_CUs() for die in cu.iter_DIEs()}
         assert "DW_TAG_reference_type" not in tags
         assert "DW_TAG_rvalue_reference_type" not in tags
+
+    def test_inlined_callee_variables_are_not_the_callers_ground_truth(self, tmp_path) -> None:
+        """An inlined callee's parameters and locals belong to the callee, not the caller."""
+        import shutil
+        import subprocess
+
+        if shutil.which("gcc") is None:
+            pytest.skip("needs gcc")
+
+        from decbench.metrics.type_match import extract_ground_truth_types
+        from decbench.utils import binfmt
+
+        src = tmp_path / "inl.c"
+        src.write_text(
+            "static inline int scale(int value) { int doubled = value * 2; return doubled + 1; }\n"
+            "__attribute__((noinline)) int caller(int x) {\n"
+            "    int total = scale(x);\n"
+            "    return total * scale(total);\n"
+            "}\n"
+            "int main(int argc, char **argv) { (void)argv; return caller(argc); }\n"
+        )
+        binary = tmp_path / "inl.bin"
+        subprocess.run(
+            ["gcc", "-g", "-O2", str(src), "-o", str(binary)], check=True, capture_output=True
+        )
+
+        dw = binfmt.dwarf_info(binary)
+        assert dw is not None
+        caller_die = next(
+            die
+            for cu in dw.iter_CUs()
+            for die in cu.iter_DIEs()
+            if die.tag == "DW_TAG_subprogram"
+            and binfmt.die_str_attr(die, "DW_AT_name") == "caller"
+            and "DW_AT_low_pc" in die.attributes
+        )
+        assert any(child.tag == "DW_TAG_inlined_subroutine" for child in caller_die.iter_children())
+
+        names = {v["name"] for v in extract_ground_truth_types(binary)["caller"]}
+        assert "x" in names
+        assert not names & {"value", "doubled"}
 
     def test_restrict_and_atomic_qualifiers_keep_the_underlying_type(self, tmp_path) -> None:
         """``restrict``/``_Atomic`` are qualifiers like ``const``, not a ``void`` type."""

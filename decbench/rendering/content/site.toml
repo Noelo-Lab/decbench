@@ -44,12 +44,12 @@ hidden = ["phoenix", "retdec"]
 # Decompilers evaluated only on the frozen sample-set slice.
 sample_set_only = [
     "codex", "claude-code", "kimi-code", "manifold", "glaurung", "fission", "ventris",
-    "reko",
+    "psalms", "similarity", "reko",
 ]
 
 # Exact version overrides take precedence over sample_set_only base names.
 [decompilers.presets]
-"codex@gpt-6-astra" = ["optimized"]
+"codex@gpt-6-astra" = ["optimized", "large"]
 
 # GitHub Pages custom domain. `decbench site build` writes it into the tree's
 # CNAME file; the authoritative routing for workflow deploys is the repo's Pages
