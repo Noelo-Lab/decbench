@@ -1,13 +1,14 @@
 # DecBench docker images
 
-This directory is decbench's single Docker home. Four images package
+This directory is decbench's single Docker home. Five images package
 **external-CLI** decompiler backends:
 
 | backend  | spec id  | image tag                | Dockerfile           | native?              |
 |----------|----------|--------------------------|----------------------|----------------------|
 | RetDec   | `retdec` | `decbench/retdec:latest` | `retdec.Dockerfile`  | no (Docker only)     |
 | Reko     | `reko`   | `decbench/reko:latest`   | `reko.Dockerfile`    | no (Docker only)     |
-| r2dec    | `r2dec`  | `decbench/r2dec:6.2.0`   | `r2dec.Dockerfile`   | no (Docker only)     |
+| r2dec    | `r2dec`  | `decbench/r2dec:6.2.0-r2_6.2.6` | `r2dec.Dockerfile` | no (Docker only) |
+| rev.ng   | `revng`  | `decbench/revng:20261210-79e6304` | `revng.Dockerfile` | no (Docker only) |
 | Glaurung | `glaurung` | `decbench/glaurung:latest` | `glaurung.Dockerfile` | **yes** |
 
 Unlike the canonical native API backends (angr/ghidra/ida/binja — in-process drivers
@@ -38,6 +39,7 @@ Build explicitly with the CLI (which calls `DockerizedDecompiler.build_image()`)
 decbench decompiler-build retdec
 decbench decompiler-build reko
 decbench decompiler-build r2dec
+decbench decompiler-build revng
 decbench decompiler-build glaurung
 ```
 
@@ -69,8 +71,8 @@ with the **.NET 8 SDK** (multi-stage build →
 
 ### r2dec
 
-The backend requires the local `decbench/r2dec:6.2.0` image. It builds the
-matching radare2 and r2dec 6.2.0 release tags and verifies `pdd` during the
+The backend requires the local `decbench/r2dec:6.2.0-r2_6.2.6` image. It builds
+r2dec 6.2.0 against radare2 6.2.6 and verifies `pdd` during the
 build; the runtime driver also fails if `pdd` is unavailable.
 
 The in-container driver `r2dec-decompile.py` is invoked as
@@ -78,6 +80,15 @@ The in-container driver `r2dec-decompile.py` is invoked as
 JSON list of ELF-file-space addresses to restrict to (matched Thumb-bit
 tolerant); `out.json` is a versioned object whose `functions` field contains
 one address-keyed record per function.
+
+### rev.ng
+
+`revng.Dockerfile` starts from the upstream `revng/revng` nightly pinned by
+digest and adds the driver, invoked as `/in/<bin> /work <budget seconds>`. It
+writes `functions.json` (entry address to PTML C, rewritten after every batch),
+`types.json` (the recovered type header) and `status.json` (load address,
+discovered and failed functions, skipped analyses). The backend mounts the
+checked-out driver over the image's copy.
 
 ### Glaurung
 
@@ -117,12 +128,12 @@ manually (no `decompiler-build` hook); see `docs/decompilers.md`.
 ## Files in this directory
 
 - `retdec.Dockerfile`, `reko.Dockerfile`, `r2dec.Dockerfile`,
-  `glaurung.Dockerfile` — the decompiler
-  backend images.
+  `revng.Dockerfile`, `glaurung.Dockerfile` — the decompiler backend images.
 - `compile.Dockerfile` — the `decbench-compile` cross-compile image (see above).
 - `llm-agents.Dockerfile` — the claude-code/kimi-code container mode (see above).
 - `reko-decompile.sh` — Reko in-container driver (copied to `/opt/reko/decompile.sh`).
 - `r2dec-decompile.py` — r2dec in-container driver (copied to `/opt/`).
+- `revng-decompile.py` — rev.ng in-container driver (copied to `/opt/`).
 
 ## Notes / limitations
 

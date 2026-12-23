@@ -119,39 +119,10 @@ class RawKunaDecompiler(Decompiler):
         addr_targets = common.addr_targets_of(function_names)
         decompiled: dict[str, FunctionDecompilation] = {}
         failed: list[str] = []
-        timed_out = False
-
-        def _meta(partial: bool) -> DecompilerMetadata:
-            extra: dict[str, Any] = {"backend": "kuna", "via": "raw"}
-            if partial:
-                extra["partial"] = True
-            return DecompilerMetadata(
-                decompiler_name=self.id,
-                decompiler_version=self.get_version(),
-                total_time_seconds=time.time() - start,
-                timeout_occurred=timed_out,
-                failed_functions=list(failed),
-                extra=extra,
-            )
-
-        def _dump() -> None:
-            if progress_path is None:
-                return
-            common.dump_progress(
-                progress_path,
-                DecompilationResult(
-                    binary_path=binary_path,
-                    binary_name=binary_path.stem,
-                    decompiler=_meta(partial=True),
-                    functions=dict(decompiled),
-                    output_dir=output_dir,
-                ),
-            )
 
         try:
             payload = self._run_decompile_all(binary_path)
         except subprocess.TimeoutExpired as e:
-            timed_out = True
             _l.warning("kuna-raw timed out on %s: %s", binary_path, e)
             return self._error_result(binary_path, start, "timeout", timed_out=True)
         except Exception as e:  # noqa: BLE001
@@ -186,15 +157,21 @@ class RawKunaDecompiler(Decompiler):
                 decompiled[func_name] = fd
             else:
                 failed.append(func_name)
-            _dump()
 
         result = DecompilationResult(
             binary_path=binary_path,
             binary_name=binary_path.stem,
-            decompiler=_meta(partial=False),
+            decompiler=DecompilerMetadata(
+                decompiler_name=self.id,
+                decompiler_version=self.get_version(),
+                total_time_seconds=time.time() - start,
+                failed_functions=failed,
+                extra={"backend": "kuna", "via": "raw"},
+            ),
             functions=decompiled,
             output_dir=output_dir,
         )
+        common.dump_progress(progress_path, result)
         if output_dir:
             output_dir.mkdir(parents=True, exist_ok=True)
             result.to_c_file(output_dir / f"{self.name}_{binary_path.stem}.c")

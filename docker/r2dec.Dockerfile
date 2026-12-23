@@ -1,5 +1,5 @@
 # Build (from repo root or docker/):
-#   docker build -f docker/r2dec.Dockerfile -t decbench/r2dec:6.2.0 docker/
+#   docker build -f docker/r2dec.Dockerfile -t decbench/r2dec:6.2.0-r2_6.2.6 docker/
 #   # or simply:  decbench decompiler-build r2dec
 
 FROM ubuntu:22.04
@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
-ARG R2_REF=6.2.0
+ARG R2_REF=6.2.6
 ARG R2DEC_REF=6.2.0
 RUN git clone --depth=1 --branch "${R2_REF}" https://github.com/radareorg/radare2 /opt/radare2 \
     && /opt/radare2/sys/install.sh

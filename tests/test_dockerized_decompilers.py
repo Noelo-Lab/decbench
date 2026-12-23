@@ -101,7 +101,7 @@ def test_r2_driver_requires_pdd(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_version_proxies_image_tag() -> None:
     assert RetDecDecompiler().get_version() == "latest"
     assert RekoDecompiler().get_version() == "latest"
-    assert R2DecDecompiler().get_version() == "6.2.0"
+    assert R2DecDecompiler().get_version() == "6.2.0-r2_6.2.6"
 
 
 _FAKE_C = """

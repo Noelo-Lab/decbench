@@ -44,6 +44,14 @@ Backends subclass the `Decompiler` ABC (`base.py`) and register via
   split container-produced C into functions. r2dec uses `pdd` through its
   versioned image and returns address-keyed functions. Build images with
   `decbench decompiler-build <name>`; Dockerfiles live in `docker/`.
+- **Containerized rev.ng** (`revng.py`: `revng`): runs a digest-pinned rev.ng
+  nightly over the whole binary. rev.ng aborts its process when a pass asserts,
+  so the container driver (`docker/revng-decompile.py`) retries the initial
+  analysis step by step and bisects a failing batch of functions; whatever it
+  skipped is recorded in the result's `extra`. The stored C carries the type
+  definitions and runtime macros each function uses. rev.ng reports no
+  instruction addresses, so it is scored through type_match's caveated fallback,
+  with each field of its stack-frame struct reported as one stack variable.
 - **LLM / coding-agent** (`llm_dec.py`: `codex`, `claude-code`, `kimi-code`):
   Part II below.
 - **External / not runnable here** (`external.py`: `fission`, `ventris`,
@@ -146,9 +154,10 @@ def decompile_binary(
   decompilers. Only the dockerized whole-program backends additionally honor
   string names here.
 - **`progress_path`** — when set, **atomically pickle a partial
-  `DecompilationResult` after each function** so a killed process is still
-  recoverable (slow decompilers get SIGKILLed on timeout). See
-  `decbench/decompilers/raw/common.py:dump_progress` for a ready-made helper.
+  `DecompilationResult` as functions finish** so a killed process is still
+  recoverable (slow decompilers get SIGKILLed on timeout). Every checkpoint
+  rewrites the whole partial result, so guard it with `progress_due`; see
+  `decbench/decompilers/raw/common.py` for both helpers.
 
 ### Output requirements that matter for scoring
 
@@ -234,7 +243,7 @@ class MyDecompiler(Decompiler):
                          function_names=None, progress_path=None):
         from decbench.decompilers.raw.common import (
             elf_min_vaddr, elf_text_range, should_skip_function,
-            narrow_to_source, dump_progress,
+            narrow_to_source, dump_progress, progress_due,
         )
         import mydec, time
 
@@ -268,7 +277,7 @@ class MyDecompiler(Decompiler):
                 )
             except Exception:
                 failed.append(name)
-            if progress_path:                            # crash-safe checkpoint
+            if progress_due(progress_path):              # rate-limited checkpoint
                 dump_progress(progress_path, _partial_result(
                     binary_path, self, funcs, failed, time.time() - start))
 

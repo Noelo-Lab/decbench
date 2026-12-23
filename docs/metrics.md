@@ -118,8 +118,9 @@ Ground truth is the function's OWN parameters and locals: the variables of an
 inlined callee (`DW_TAG_inlined_subroutine`, at `-O2` mostly the parameters of
 glibc's `_FORTIFY_SOURCE` wrappers such as `printf`'s `__fmt`) are not scored,
 since the compiled function usually has no storage for them.
-Current `cache_version="19"`, bumped to resolve DWARF type and abstract-origin
-references according to their encoded reference form.
+Current `cache_version="20"`, bumped to resolve DWARF type and abstract-origin
+references according to their encoded reference form (19), and to stop reading
+rev.ng's ordinal `var_<n>` names as frame offsets in the fallback (20).
 The per-function key covers source and
 decompiler address evidence, argument/stack anchors, recovered types, source
 selection diagnostics, and the matching thresholds.

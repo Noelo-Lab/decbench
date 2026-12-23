@@ -140,7 +140,7 @@ class RawIDADecompiler(Decompiler):
             )
 
         def _dump() -> None:
-            if progress_path is None:
+            if not common.progress_due(progress_path):
                 return
             partial = DecompilationResult(
                 binary_path=binary_path,
