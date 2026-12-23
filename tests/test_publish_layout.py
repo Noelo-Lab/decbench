@@ -147,12 +147,11 @@ def results_tree(tmp_path: Path) -> Path:
 def test_default_exclusions_cover_the_private_submitters(results_tree: Path):
     """Every id here must be a deliberate edit of the tuple, not a stray addition.
 
-    ``ventris`` (RevEng.AI) and ``psalms`` (Nemesis) are excluded because they
-    submitted their eval kits on the condition that the decompiled artifacts stay
-    private, and this publisher cannot ship a column's scores without also
-    copying its ``.c`` files.
+    ``ventris`` (RevEng.AI) is excluded because it was submitted on the condition
+    that the decompiled artifacts stay private, and this publisher cannot ship a
+    column's scores without also copying its ``.c`` files.
     """
-    assert EXCLUDED_DECOMPILERS == ("ventris", "psalms")
+    assert EXCLUDED_DECOMPILERS == ("ventris",)
     fd = load_dataset(results_tree)
     assert fd.decompilers == [KEPT, STRIPPED], "a fixture id is not accidentally excluded"
 

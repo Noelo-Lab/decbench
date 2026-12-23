@@ -70,6 +70,7 @@ CANONICAL_DECOMPILERS = (
     "fission",
     "ventris",
     "psalms",
+    "similarity",
     "reko",
     "retdec",
 )
