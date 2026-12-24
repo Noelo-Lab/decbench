@@ -169,3 +169,14 @@ class TestFunctionSourceEx:
         (tmp_path / "mod.c").write_text("int f(int x){return x + 1;}\n")
         out = function_source(binary, "f")
         assert out is not None and "return x + 1;" in out
+
+
+def test_preprocessed_linemarkers_do_not_split_a_definition(tmp_path: Path) -> None:
+    (tmp_path / "mod.i").write_text(
+        "int before;\n"
+        '# 195 "mod.c"\nint\n\n# 196 "mod.c" 3 4\n__f\n# 196 "mod.c"\n(int x)\n'
+        '{\n return\n# 198 "mod.c" 3 4\n (x)\n# 198 "mod.c"\n ;\n}\n'
+    )
+    code, status = function_source_ex(tmp_path / "bin", "__f")
+    assert status == "preprocessed"
+    assert code == "int\n__f\n(int x)\n{\n return\n (x)\n ;\n}"
