@@ -3,6 +3,9 @@
 Usage:
     revng-decompile.py <binary> <out dir> <budget seconds>
 
+Reads ``<out dir>/wanted.json`` if present: ``{"base": <ELF base or null>,
+"addresses": [...]}``, the ELF addresses to decompile. Everything otherwise.
+
 Writes to ``<out dir>``:
 
 * ``functions.json``: ``{"/function/<MetaAddress>": "<PTML C>"}``, rewritten after
@@ -10,12 +13,14 @@ Writes to ``<out dir>``:
 * ``types.json``: the PTML type-and-global header, or ``null``.
 * ``status.json``: load address, discovered/failed functions, skipped analyses.
 
-rev.ng aborts the whole process when one pass asserts. The stock initial analysis
-is tried first; if it aborts, its steps run one at a time and only the aborting
-ones are skipped. Importing library prototypes can leave the model with colliding
-names that abort the required steps after it, so when one of those fails the steps
-are retried without the import. Functions are likewise decompiled together first, and a batch
-that aborts is split until the offending function is isolated.
+rev.ng aborts the whole process when one pass asserts, so the steps of its initial
+analysis run one at a time. Optional steps are skipped if they abort or outlast
+their share of the budget. Importing library prototypes can name an argument after
+a type, which aborts the next step, so such arguments are renamed. It can also make
+ABI detection many times slower on a large binary, so if a required step then fails
+or outlasts its share, the steps are retried without the import. Functions are decompiled
+together first, and a batch that aborts is split until the offending function is
+isolated.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ REVNG = "/revng/revng"
 LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 REQUIRED_ANALYSES = ("parse-binary", "detect-abi")
 PROTOTYPE_IMPORT = "import-prototypes-from-db"
+OPTIONAL_STEP_SHARE = 0.1
+IMPORTED_STEP_SHARE = 0.15
 ANALYSES = (
     "parse-binary",
     PROTOTYPE_IMPORT,
@@ -57,6 +64,36 @@ def oom_kills() -> int:
     return int(events.get("oom_kill", 0))
 
 
+def rename_clashing_arguments(model: str) -> str:
+    """Rename prototype arguments that share a name with a type, function or enum entry.
+
+    Edits the text in place: a YAML round trip would retype names such as ``on``.
+    """
+    taken: set[str] = set()
+    arguments = []
+
+    def visit(node: yaml.Node, scope: str) -> None:
+        if isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                visit(item, scope)
+        elif isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if key.value != "Name" or not isinstance(value, yaml.ScalarNode):
+                    visit(value, key.value)
+                elif scope == "Arguments":
+                    arguments.append(value)
+                elif scope != "Fields":
+                    taken.add(value.value)
+
+    visit(yaml.compose(model, Loader=LOADER), "")
+    lines = model.split("\n")
+    for node in arguments:
+        if node.value in taken:
+            row, start, end = node.start_mark.line, node.start_mark.column, node.end_mark.column
+            lines[row] = f"{lines[row][:start]}{node.value}_arg{lines[row][end:]}"
+    return "\n".join(lines)
+
+
 class BudgetExceededError(Exception):
     """The wall-clock budget ran out."""
 
@@ -66,6 +103,10 @@ class Project:
         self.binary = binary
         self.out_dir = out_dir
         self.deadline = deadline
+        budget = deadline - time.monotonic()
+        self.optional_limit = OPTIONAL_STEP_SHARE * budget
+        self.imported_limit = IMPORTED_STEP_SHARE * budget
+        self.imported = False
         self.root = self._fresh_root()
         self.functions: dict[str, str] = {}
         self.status: dict[str, object] = {
@@ -81,8 +122,8 @@ class Project:
     def _fresh_root() -> Path:
         return Path(tempfile.mkdtemp(prefix="revng_project_"))
 
-    def revng(self, *args: str) -> bool:
-        """Run one rev.ng command in the project; False if it failed or aborted."""
+    def revng(self, *args: str, limit: float | None = None) -> bool:
+        """Run one rev.ng command; False if it failed, aborted or outlasted ``limit``."""
         remaining = self.deadline - time.monotonic()
         if remaining <= 1:
             raise BudgetExceededError
@@ -92,9 +133,11 @@ class Project:
                 cwd=self.root,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
-                timeout=remaining,
+                timeout=min(remaining, limit or remaining),
             )
         except subprocess.TimeoutExpired as e:
+            if limit is not None and limit < remaining:
+                return False
             raise BudgetExceededError from e
         if proc.returncode != 0:
             stderr = proc.stderr.decode("utf-8", "replace")
@@ -122,11 +165,9 @@ class Project:
         return yaml.load((self.root / "revng.yml").read_text(), Loader=LOADER) or {}
 
     def analyze(self) -> bool:
-        if self.revng("init", self.binary):
+        if self.analyze_stepwise():
             return True
-        if oom_kills():
-            return False
-        return self.analyze_stepwise() or self.analyze_stepwise(PROTOTYPE_IMPORT)
+        return self.imported and self.analyze_stepwise(PROTOTYPE_IMPORT)
 
     def analyze_stepwise(self, *excluded: str) -> bool:
         """Run the initial analyses one by one in a fresh project."""
@@ -134,14 +175,41 @@ class Project:
         self.status["skipped_analyses"] = list(excluded)
         if not self.revng("init", "--no-initial-auto-analysis", self.binary):
             return False
+        self.imported = False
+        model = self.root / "revng.yml"
         for analysis in ANALYSES:
             if analysis in excluded:
                 continue
-            if not self.revng("analyze", analysis):
+            required = analysis in REQUIRED_ANALYSES
+            limit = self.optional_limit
+            if required:
+                limit = self.imported_limit if self.imported else None
+            before = model.read_text() if model.is_file() else None
+            if not self.revng("analyze", analysis, limit=limit):
                 self.status["skipped_analyses"].append(analysis)
-                if analysis in REQUIRED_ANALYSES:
+                if required:
                     return False
+                if before is not None:
+                    model.write_text(before)
+            elif analysis == PROTOTYPE_IMPORT and before is not None:
+                self.imported = model.read_text() != before
+                model.write_text(rename_clashing_arguments(model.read_text()))
         return True
+
+    def wanted(self, objects: list[str]) -> list[str]:
+        """The objects at the requested addresses, or all if none were requested or match."""
+        try:
+            request = json.loads((self.out_dir / "wanted.json").read_text())
+        except FileNotFoundError:
+            return objects
+        load, base = self.status["load_address"], request["base"]
+        shift = load - base if None not in (load, base) else 0
+        addresses = {address & ~1 for address in request["addresses"]}
+        return [
+            key
+            for key in objects
+            if (int(key.rsplit("/", 1)[1].split(":")[0], 16) - shift) & ~1 in addresses
+        ] or objects
 
     def decompile(self, objects: list[str]) -> None:
         result = self.artifact("emit-c", objects)
@@ -167,6 +235,7 @@ class Project:
         self.status["load_address"] = min(starts) if starts else None
         objects = [f"/function/{f['Entry']}" for f in model.get("Functions", [])]
         self.status["discovered"] = objects
+        objects = self.wanted(objects)
         self.flush()
         batch = 256
         for index in range(0, len(objects), batch):

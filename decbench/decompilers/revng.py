@@ -264,8 +264,13 @@ class RevngDecompiler(DockerizedDecompiler):
     image = "decbench/revng:20261210-79e6304"
     dockerfile = "revng.Dockerfile"
 
-    def _run_driver(self, binary_path: Path, work_dir: Path) -> dict[str, Any]:
+    def _run_driver(
+        self, binary_path: Path, work_dir: Path, addresses: set[int] | None = None
+    ) -> dict[str, Any]:
         """Run the container and read back whatever it managed to write."""
+        if addresses:
+            request = {"base": self._elf_base(binary_path), "addresses": sorted(addresses)}
+            (work_dir / "wanted.json").write_text(json.dumps(request))
         budget = max(30.0, self.container_timeout - _BUDGET_MARGIN_SECONDS)
         payload: dict[str, Any] = {"functions": {}, "types": None, "status": {}, "error": None}
         try:
@@ -289,12 +294,18 @@ class RevngDecompiler(DockerizedDecompiler):
         return payload
 
     @staticmethod
-    def _address_offset(binary_path: Path, load_address: int | None) -> int:
-        """What to subtract from a rev.ng address to reach ELF-file space."""
+    def _elf_base(binary_path: Path) -> int | None:
+        """The page the ELF file's first segment is linked at; None for a PE."""
         info = binfmt.detect(binary_path)
-        if load_address is None or info is None or info.fmt == "pe":
-            return 0
-        return load_address - (common.elf_min_vaddr(binary_path) & ~0xFFF)
+        if info is None or info.fmt == "pe":
+            return None
+        return common.elf_min_vaddr(binary_path) & ~0xFFF
+
+    @classmethod
+    def _address_offset(cls, binary_path: Path, load_address: int | None) -> int:
+        """What to subtract from a rev.ng address to reach ELF-file space."""
+        base = cls._elf_base(binary_path)
+        return 0 if load_address is None or base is None else load_address - base
 
     def decompile_binary(
         self,
@@ -311,12 +322,15 @@ class RevngDecompiler(DockerizedDecompiler):
                 f"run `decbench decompiler-build {self.name}`"
             )
         start = time.time()
+        addr_targets = common.addr_targets_of(function_names)
+        requested = None if functions is None else {address for _name, address in functions}
         with tempfile.TemporaryDirectory(prefix="decbench_revng_") as td:
-            payload = self._run_driver(binary_path, Path(td))
+            payload = self._run_driver(
+                binary_path, Path(td), addr_targets if requested is None else requested
+            )
         status = payload["status"]
 
         text_range = common.elf_text_ranges(binary_path)
-        addr_targets = common.addr_targets_of(function_names)
         offset = self._address_offset(binary_path, status.get("load_address"))
         info = binfmt.detect(binary_path)
         arch = {"x86-64": "x86_64", "arm": "arm"}.get(info.arch) if info else None
@@ -339,8 +353,7 @@ class RevngDecompiler(DockerizedDecompiler):
             ):
                 continue
             candidates.append((key, address))
-        if functions is not None:
-            requested = {address for _name, address in functions}
+        if requested is not None:
             candidates = [(key, address) for key, address in candidates if address in requested]
         candidates = common.narrow_to_source(
             sorted(candidates, key=lambda item: item[1]),

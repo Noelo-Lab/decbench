@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import runpy
 from pathlib import Path
 from typing import Any
@@ -196,32 +197,41 @@ def test_driver_isolates_the_aborting_function(tmp_path: Path) -> None:
     "aborting,ok,skipped",
     [
         ("analyze-data-layout", True, ["analyze-data-layout"]),
-        ("detect-abi", False, ["import-prototypes-from-db", "detect-abi"]),
+        ("detect-abi", False, ["detect-abi"]),
     ],
 )
 def test_driver_skips_only_optional_analyses(
     tmp_path: Path, aborting: str, ok: bool, skipped: list[str]
 ) -> None:
     project, _calls = _driver_project(tmp_path)
-    project.revng = lambda *args: args != ("init", "bin") and args[-1] != aborting
+    project.revng = lambda *args, limit=None: args[-1] != aborting
     assert project.analyze() is ok
     assert project.status["skipped_analyses"] == skipped
 
 
 def test_driver_drops_the_prototype_import_when_it_breaks_a_required_step(tmp_path: Path) -> None:
     project, _calls = _driver_project(tmp_path)
+    project.imported_limit = 9.0
     steps: list[str] = []
+    limits: list[float | None] = []
 
-    def revng(*args: str) -> bool:
+    def revng(*args: str, limit: float | None = None) -> bool:
         if args[0] == "init":
             steps.clear()
-            return args != ("init", "bin")
+            project.root.joinpath("revng.yml").write_text("---\n")
+            return True
         steps.append(args[-1])
-        return args[-1] != "detect-abi" or "import-prototypes-from-db" not in steps
+        if args[-1] == "import-prototypes-from-db":
+            project.root.joinpath("revng.yml").write_text("TypeDefinitions: []\n")
+        if args[-1] != "detect-abi":
+            return True
+        limits.append(limit)
+        return "import-prototypes-from-db" not in steps
 
     project.revng = revng
     assert project.analyze() is True
     assert project.status["skipped_analyses"] == ["import-prototypes-from-db"]
+    assert limits == [9.0, None]
 
 
 @pytest.mark.parametrize("kills,error", [(1, "analysis ran out of memory"), (0, "analysis failed")])
@@ -231,7 +241,69 @@ def test_driver_reports_running_out_of_memory(tmp_path: Path, kills: int, error:
     events.write_text(f"low 0\noom {kills}\noom_kill {kills}\n")
     type(project).run.__globals__["CGROUP_EVENTS"] = events
     commands: list[tuple[str, ...]] = []
-    project.revng = lambda *args: bool(commands.append(args))
+    project.revng = lambda *args, limit=None: bool(commands.append(args))
     project.run()
     assert project.status["error"] == error
-    assert (len(commands) == 1) is bool(kills)
+    assert len(commands) == 1
+
+
+def test_driver_limits_and_reverts_a_slow_optional_analysis(tmp_path: Path) -> None:
+    project, _calls = _driver_project(tmp_path)
+    project.optional_limit = 7.0
+    limits: dict[str, float | None] = {}
+
+    def revng(*args: str, limit: float | None = None) -> bool:
+        if args[0] == "init":
+            project.root.joinpath("revng.yml").write_text("---\n")
+            return True
+        limits[args[-1]] = limit
+        if args[-1] == "detect-stack-size":
+            project.root.joinpath("revng.yml").write_text("half written")
+            return False
+        return True
+
+    project.revng = revng
+    assert project.analyze() is True
+    model = project.root / "revng.yml"
+    assert model.read_text() == "---\n"
+    assert project.status["skipped_analyses"] == ["detect-stack-size"]
+    assert limits["detect-abi"] is None and limits["detect-stack-size"] == 7.0
+
+
+def test_driver_renames_arguments_that_clash_with_a_type(tmp_path: Path) -> None:
+    project, _calls = _driver_project(tmp_path)
+    rename = type(project).run.__globals__["rename_clashing_arguments"]
+    model = """---
+TypeDefinitions:
+  - Kind: StructDefinition
+    Name: tm_2
+    Fields:
+      - Name: on
+  - Kind: CABIFunctionDefinition
+    Arguments:
+      - Index: 0
+        Name: on
+      - Index: 1
+        Name: tm_2
+"""
+    head, _, _ = model.rpartition("tm_2")
+    assert rename(model) == head + "tm_2_arg\n"
+
+
+@pytest.mark.parametrize(
+    "base,load,addresses,expected",
+    [
+        (0, 0x400000, [0x1000, 0x2001], ["0x401000", "0x402000"]),
+        (None, 0x400000, [0x401000], ["0x401000"]),
+        (0, 0x400000, [0x9000], ["0x401000", "0x402000", "0x403000"]),
+    ],
+)
+def test_driver_decompiles_only_the_requested_functions(
+    tmp_path: Path, base: int | None, load: int, addresses: list[int], expected: list[str]
+) -> None:
+    project, _calls = _driver_project(tmp_path)
+    objects = [f"/function/{a}:Code_x86_64" for a in ("0x401000", "0x402000", "0x403000")]
+    assert project.wanted(objects) == objects
+    (tmp_path / "wanted.json").write_text(json.dumps({"base": base, "addresses": addresses}))
+    project.status["load_address"] = load
+    assert project.wanted(objects) == [f"/function/{a}:Code_x86_64" for a in expected]
