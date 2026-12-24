@@ -259,6 +259,7 @@ def test_driver_limits_and_reverts_a_slow_optional_analysis(tmp_path: Path) -> N
         limits[args[-1]] = limit
         if args[-1] == "detect-stack-size":
             project.root.joinpath("revng.yml").write_text("half written")
+            project.outlasted = True
             return False
         return True
 
@@ -266,7 +267,12 @@ def test_driver_limits_and_reverts_a_slow_optional_analysis(tmp_path: Path) -> N
     assert project.analyze() is True
     model = project.root / "revng.yml"
     assert model.read_text() == "---\n"
-    assert project.status["skipped_analyses"] == ["detect-stack-size"]
+    assert project.status["skipped_analyses"] == [
+        "detect-stack-size",
+        "detect-c-strings",
+        "analyze-data-layout",
+        "convert-functions-to-cabi",
+    ]
     assert limits["detect-abi"] is None and limits["detect-stack-size"] == 7.0
 
 
@@ -307,3 +313,16 @@ def test_driver_decompiles_only_the_requested_functions(
     (tmp_path / "wanted.json").write_text(json.dumps({"base": base, "addresses": addresses}))
     project.status["load_address"] = load
     assert project.wanted(objects) == [f"/function/{a}:Code_x86_64" for a in expected]
+
+
+def test_driver_finishes_other_batches_before_splitting_a_failed_one(tmp_path: Path) -> None:
+    project, calls = _driver_project(tmp_path)
+    type(project).run.__globals__["BATCH"] = 2
+
+    def artifact(_name: str, objects: list[str]) -> dict[str, str] | None:
+        calls.append(tuple(objects))
+        return None if "a" in objects else dict.fromkeys(objects, "code")
+
+    project.artifact = artifact
+    project.decompile(["a", "b", "c", "d"])
+    assert calls == [("a", "b"), ("c", "d"), ("a",), ("b",)]

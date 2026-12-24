@@ -14,17 +14,18 @@ Writes to ``<out dir>``:
 * ``status.json``: load address, discovered/failed functions, skipped analyses.
 
 rev.ng aborts the whole process when one pass asserts, so the steps of its initial
-analysis run one at a time. Optional steps are skipped if they abort or outlast
-their share of the budget. Importing library prototypes can name an argument after
-a type, which aborts the next step, so such arguments are renamed. It can also make
-ABI detection many times slower on a large binary, so if a required step then fails
-or outlasts its share, the steps are retried without the import. Functions are decompiled
-together first, and a batch that aborts is split until the offending function is
-isolated.
+analysis run one at a time. Optional steps are skipped if they abort, and from the first
+one that outlasts its share of the budget. Importing library prototypes can name an
+argument after a type, which aborts the next step, so such arguments are renamed. It can
+also make ABI detection many times slower on a large binary, so if a required step then
+fails or outlasts its share, the steps are retried without the import. Functions are
+decompiled in batches; one that aborts is split and queued behind the others until the
+offending function is isolated, so an interrupted run loses as few as possible.
 """
 
 from __future__ import annotations
 
+import collections
 import json
 import os
 import subprocess
@@ -41,6 +42,7 @@ REQUIRED_ANALYSES = ("parse-binary", "detect-abi")
 PROTOTYPE_IMPORT = "import-prototypes-from-db"
 OPTIONAL_STEP_SHARE = 0.1
 IMPORTED_STEP_SHARE = 0.15
+BATCH = 256
 ANALYSES = (
     "parse-binary",
     PROTOTYPE_IMPORT,
@@ -106,6 +108,7 @@ class Project:
         budget = deadline - time.monotonic()
         self.optional_limit = OPTIONAL_STEP_SHARE * budget
         self.imported_limit = IMPORTED_STEP_SHARE * budget
+        self.outlasted = False
         self.imported = False
         self.root = self._fresh_root()
         self.functions: dict[str, str] = {}
@@ -124,6 +127,7 @@ class Project:
 
     def revng(self, *args: str, limit: float | None = None) -> bool:
         """Run one rev.ng command; False if it failed, aborted or outlasted ``limit``."""
+        self.outlasted = False
         remaining = self.deadline - time.monotonic()
         if remaining <= 1:
             raise BudgetExceededError
@@ -137,6 +141,7 @@ class Project:
             )
         except subprocess.TimeoutExpired as e:
             if limit is not None and limit < remaining:
+                self.outlasted = True
                 return False
             raise BudgetExceededError from e
         if proc.returncode != 0:
@@ -177,10 +182,14 @@ class Project:
             return False
         self.imported = False
         model = self.root / "revng.yml"
+        too_slow = False
         for analysis in ANALYSES:
             if analysis in excluded:
                 continue
             required = analysis in REQUIRED_ANALYSES
+            if too_slow and not required:
+                self.status["skipped_analyses"].append(analysis)
+                continue
             limit = self.optional_limit
             if required:
                 limit = self.imported_limit if self.imported else None
@@ -189,6 +198,7 @@ class Project:
                 self.status["skipped_analyses"].append(analysis)
                 if required:
                     return False
+                too_slow = self.outlasted
                 if before is not None:
                     model.write_text(before)
             elif analysis == PROTOTYPE_IMPORT and before is not None:
@@ -212,16 +222,20 @@ class Project:
         ] or objects
 
     def decompile(self, objects: list[str]) -> None:
-        result = self.artifact("emit-c", objects)
-        if result is not None:
-            self.functions.update(result)
-        elif len(objects) == 1:
-            self.status["failed"].append(objects[0])
-        else:
-            middle = len(objects) // 2
-            self.decompile(objects[:middle])
-            self.decompile(objects[middle:])
-        self.flush()
+        queue = collections.deque(
+            objects[index : index + BATCH] for index in range(0, len(objects), BATCH)
+        )
+        while queue:
+            batch = queue.popleft()
+            result = self.artifact("emit-c", batch)
+            if result is not None:
+                self.functions.update(result)
+            elif len(batch) == 1:
+                self.status["failed"].append(batch[0])
+            else:
+                middle = len(batch) // 2
+                queue.extend((batch[:middle], batch[middle:]))
+            self.flush()
 
     def run(self) -> None:
         if not self.analyze():
@@ -237,11 +251,9 @@ class Project:
         self.status["discovered"] = objects
         objects = self.wanted(objects)
         self.flush()
-        batch = 256
-        for index in range(0, len(objects), batch):
-            self.decompile(objects[index : index + batch])
         header = self.artifact("emit-type-and-global-header")
         self.write("types.json", "\n".join(header.values()) if header else None)
+        self.decompile(objects)
 
 
 def main() -> int:
