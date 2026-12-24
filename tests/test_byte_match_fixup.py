@@ -30,6 +30,10 @@ class TestSanitizeTokens:
         out = sanitize_tokens("int __cdecl g(int a)")
         assert "__cdecl" not in out and "g(int a)" in out
 
+    def test_strips_ida_register_annotations(self) -> None:
+        code = 'char f@<R1>(int a1@<R0>) { g("x@<y>"); }'
+        assert sanitize_tokens(code) == 'char f(int a1) { g("x@<y>"); }'
+
     def test_radare2_global_names_become_their_address(self) -> None:
         assert sanitize_tokens("a = *(global.0x1f);") == "a = *(0x1f);"
         assert sanitize_tokens("a = global.buf.0x1f;") == "a = 0x1f;"
