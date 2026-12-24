@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 
 import pytest
 
@@ -75,6 +76,38 @@ class TestCompileWithFixup:
     def test_undefined_type_named_struct_gets_its_members(self) -> None:
         code = "long f(struct_4 *a0) { return a0->field_0x10 + a0->field_0x18; }"
         assert compile_with_fixup(code, "f").compilable
+
+    @pytest.mark.parametrize(
+        ("ours", "plain"),
+        [
+            (
+                "long f(char *a) { if (a == nullptr) return 1; return *a; }",
+                "long f(char *a) { if (!a) return 1; return *a; }",
+            ),
+            (
+                "_Bool f(int a) { if (a > 3) return true; return false; }",
+                "_Bool f(int a) { if (a > 3) return 1; return 0; }",
+            ),
+            (
+                "unsigned long f(unsigned long a) { return __builtin_rotateright64(a, 3); }",
+                "unsigned long f(unsigned long a) { return (a >> 3) | (a << 61); }",
+            ),
+        ],
+    )
+    def test_c23_constants_and_rotates_are_not_stubbed(self, ours: str, plain: str) -> None:
+        text = []
+        for code in (ours, plain):
+            res = compile_with_fixup(code, "f")
+            assert res.compilable, res.error
+            dump = subprocess.run(
+                ["objdump", "-dr", "--no-show-raw-insn", str(res.obj_path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            text.append(dump.split("<f>:", 1)[1])
+            shutil.rmtree(res.obj_path.parent, ignore_errors=True)
+        assert text[0] == text[1]
 
     def test_plain_function_compiles(self) -> None:
         res = compile_with_fixup("int add(int a, int b) { return a + b; }", "add")

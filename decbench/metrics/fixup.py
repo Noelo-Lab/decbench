@@ -478,6 +478,9 @@ def _helper_macros() -> dict[str, str]:
         "COERCE_DOUBLE": "#define COERCE_DOUBLE(x) (*(double *)&(x))",
         "COERCE_UNSIGNED_INT": "#define COERCE_UNSIGNED_INT(x) (*(unsigned int *)&(x))",
         "COERCE_UNSIGNED_INT64": "#define COERCE_UNSIGNED_INT64(x) (*(unsigned long long *)&(x))",
+        "nullptr": "#define nullptr ((void *)0)",
+        "true": "#define true 1",
+        "false": "#define false 0",
         "__CFADD__": "#define __CFADD__(x, y) ((unsigned long)(x) + (unsigned long)(y)"
         " < (unsigned long)(x))",
         "__CFSUB__": "#define __CFSUB__(x, y) ((unsigned long)(x) < (unsigned long)(y))",
@@ -519,6 +522,10 @@ def _helper_macros() -> dict[str, str]:
         m[f"__ROR{n}__"] = (
             f"#define __ROR{n}__(x, y) ((({t})(x) >> (y))" f" | (({t})(x) << ({bits} - (y))))"
         )
+        for side, name in (("left", "ROL"), ("right", "ROR")):
+            m[f"__builtin_rotate{side}{bits}"] = m[f"__{name}{n}__"].replace(
+                f"__{name}{n}__", f"__builtin_rotate{side}{bits}"
+            )
     widths = {
         1: "unsigned char",
         2: "unsigned short",
