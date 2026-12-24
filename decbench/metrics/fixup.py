@@ -70,7 +70,7 @@ _ANNOTATION_KEYWORDS = re.compile(
 )
 _ANNOTATION_CALLS = re.compile(r'\b__convention\s*\([^)]*\)|\b__(?:reg|stack)\s*\("[^"]*"\)')
 
-_AT_REG = re.compile(r"\s@\s*\w+")
+_AT_REG = re.compile(r"\s@\s*\w+|@<[\w:.,]*>|\b__spoils<[\w:.,]*>")
 _U_SHIFT = re.compile(r"(?<=\s)u(>>=|>>|<<=|<<)(?=\s)")
 _VOID_DEREF = re.compile(r"\*\s*\(\s*void\s*\*\s*\)")
 _SUBPIECE = re.compile(r"\b([A-Za-z_]\w*)\._(\d+)_([1248])_")

@@ -29,7 +29,7 @@ _LINE_MARKER = re.compile(r'^#\s+\d+\s+"([^"]*)"')
 _AGG_RETURN = re.compile(r"^([A-Za-z_][\w ]*?)\s*\[\d+\]\s+([A-Za-z_]\w*\s*\()", re.M)
 
 # ``@`` is not legal C and breaks Joern's parse for the whole function.
-_REG_ANNOTATION = re.compile(r"\s*@\s*[a-z]\w+\b")
+_REG_ANNOTATION = re.compile(r"\s*@\s*(?:[a-z]\w+\b|<[\w:.,]*>)|\b__spoils<[\w:.,]*>\s*")
 _ARRAY_TYPE_DECL = re.compile(r"^([ \t]+\w[\w \t*]*?)[ \t]*((?:\[\d+\])+)[ \t]+(\w+)[ \t]*;", re.M)
 _PREPROCESSOR_CONTROL = re.compile(
     r"^\s*#\s*(?:define|undef|if|ifdef|ifndef|elif|else|endif)\b",
@@ -160,8 +160,8 @@ def sanitize_decompiled_c(text: str) -> str:
       is rewritten to ``T name(...)``. Anchored to the start of a line so a real
       in-body array declaration (``char buf[16];``) is never rewritten.
     * **Array type on a local** (r2dec): ``char [2] s;`` becomes ``char s[2];``.
-    * **Register annotation** (binja): `` @ rax`` (and friends) is stripped — ``@``
-      is not valid C.
+    * **Register annotation** (binja, ida): `` @ rax``, ``@<eax>`` and ``__spoils<R1>``
+      are stripped — none of them is valid C.
     * **128-bit types** (ida): ``__int128`` is widened to ``long long`` (the exact
       width is irrelevant to the CFG).
     * **Computed gotos** (any decompiler emitting GNU C): ``goto *EXPR;`` becomes

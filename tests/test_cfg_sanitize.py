@@ -91,6 +91,10 @@ class TestSanitizeDecompiledC:
     def test_still_strips_register_annotation(self) -> None:
         assert sanitize_decompiled_c("int f(char arg3 @ rax)") == "int f(char arg3)"
 
+    def test_strips_ida_register_annotations(self) -> None:
+        code = "char f@<R1>(int a1@<R0>, char a2@<edx:eax>)\nvoid __spoils<R1,LR> g()"
+        assert sanitize_decompiled_c(code) == "char f(int a1, char a2)\nvoid g()"
+
     def test_still_widens_int128(self) -> None:
         assert sanitize_decompiled_c("unsigned __int128 x;") == "unsigned long long x;"
 
