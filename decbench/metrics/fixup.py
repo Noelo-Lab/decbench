@@ -83,6 +83,8 @@ _SUBPIECE_TYPES = {
 _GOTO_CAST = re.compile(r"\bgoto\s*\(\s*[^()]*\)\s*\(")
 _ARRAY_RET = re.compile(r"^([A-Za-z_][\w \t]*?(?:\*+[ \t]*)?)\[\d+\][ \t]+(\w+[ \t]*\()", re.M)
 _INT_F_SUFFIX = re.compile(r"(?<![\w.])(\d+)f\b")
+# radare2 names an unlabelled global by its address: ``global.0x1024``, ``global.buf.0x1024``.
+_R2_GLOBAL = re.compile(r"\bglobal\.(?:\w+\.)*(0x[0-9a-fA-F]+)\b")
 
 _STRUCT_TYPEDEF = re.compile(r"typedef\s+struct\s+(\w+)\s*\{[^{}]*\}\s*\1\s*;")
 
@@ -597,6 +599,7 @@ def sanitize_tokens(code: str) -> str:
     code = _sub_outside_strings(_GOTO_CAST, "goto *(void *)(", code)
     code = _sub_outside_strings(_ARRAY_RET, lambda m: f"{m.group(1).strip()} *{m.group(2)}", code)
     code = _sub_outside_strings(_INT_F_SUFFIX, r"\1", code)
+    code = _sub_outside_strings(_R2_GLOBAL, r"\1", code)
     code = _dedupe_struct_typedefs(code)
     return code
 
@@ -1258,7 +1261,11 @@ def compile_with_fixup(
                 if tname in _SPECIAL_TYPEDEFS:
                     continue
                 cur = decls.get(tname, "")
-                if cur.startswith("typedef") and "struct" not in cur and "(" not in cur:
+                if (
+                    cur.startswith("typedef")
+                    and not cur.startswith("typedef struct")
+                    and "(" not in cur
+                ):
                     decls[tname] = f"typedef struct {{ long {member}; }} {tname};"
                     added = True
                 elif cur.startswith("typedef struct {") and f"long {member};" not in cur:
