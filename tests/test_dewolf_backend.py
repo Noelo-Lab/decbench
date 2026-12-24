@@ -76,6 +76,8 @@ e({"type": "func", "name": "alpha", "addr": 4096, "code": "int alpha(){return 1;
                   "addresses": [4104, 4100, 4104]}]})
 e({"type": "fail", "name": "beta", "addr": 8192, "error": "boom"})
 e({"type": "func", "name": "gamma", "addr": 12288, "code": "int gamma(){return 3;}"})
+e({"type": "func", "name": "delta", "addr": 16384,
+   "code": "struct s {\\n\\tint a;\\n};\\n\\nDecompilation Failed!\\nFailed to decompile delta"})
 e({"type": "done"})
 """
 
@@ -95,7 +97,7 @@ def test_decompile_binary_parses_driver_stream(monkeypatch, tmp_path: Path) -> N
     monkeypatch.setattr("decbench.decompilers.raw.dewolf_raw.common.elf_min_vaddr", lambda p: 0)
 
     out = tmp_path / "out"
-    result = dec.decompile_binary(binary, output_dir=out, function_names={4096, 12288})
+    result = dec.decompile_binary(binary, output_dir=out, function_names={4096, 12288, 16384})
 
     assert set(result.functions) == {"alpha", "gamma"}
     assert result.functions["alpha"].address == 4096
@@ -110,7 +112,7 @@ def test_decompile_binary_parses_driver_stream(monkeypatch, tmp_path: Path) -> N
         "addresses": [4100, 4104],
     }
     assert result.functions["gamma"].line_count == 1
-    assert "beta" in result.decompiler.failed_functions
+    assert result.decompiler.failed_functions == ["beta", "delta"]
     assert (out / "dewolf_bin.c").exists()
 
 

@@ -729,9 +729,12 @@ class R2DecDecompiler(DockerizedDecompiler):
         name — which only works if ``fd.name`` is the identifier actually used in
         the code. So we adopt the code's own identifier (or, on the legacy name
         path, rewrite the code to the requested ``label``).
+
+        Returns ``None`` when there is no function body: r2dec prints its crash and
+        "no data available" messages in place of the code.
         """
         code = (code or "").strip()
-        if not code:
+        if "{" not in code:
             return None
         provenance = provenance or {}
         function_raw = _r2_int(r2_addr, _r2_int(provenance.get("addr"), file_addr))
@@ -958,7 +961,7 @@ class R2DecDecompiler(DockerizedDecompiler):
                 elf_base=elf_base,
             )
             if fd is None:
-                failed.append(label or _r2_bare_name(r2_flag))
+                failed.append(label or f"sub_{file_addr:x}")
             else:
                 decompiled[fd.name] = fd
         if not entries and not decompiled:
