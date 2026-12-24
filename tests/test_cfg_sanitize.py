@@ -30,6 +30,10 @@ class TestCanonicalizeInfiniteLoops:
         code = "while (x < 10) {}\nwhile (1 == x) {}\n"
         assert canonicalize_infinite_loops(code) == code
 
+    def test_bare_loop_before_closing_brace_gets_a_body(self) -> None:
+        code = "{\n    while (true)\n        /* nop */\n}"
+        assert canonicalize_infinite_loops(code) == "{\n    for (;;);\n        /* nop */\n}"
+
     def test_literals_and_comments_are_kept(self) -> None:
         code = 's = "while (1)"; /* while (1) */ // while (true)\nwhile (1) {}'
         assert canonicalize_infinite_loops(code) == 's = "while (1)"; /* while (1) */ // while (true)\nfor (;;) {}'
