@@ -46,7 +46,7 @@ from decbench.utils.langs import preprocessed_by_stem  # noqa: E402
 
 PREVIOUS_GED_MAX_NODES = 60
 CHECKPOINT_SCHEMA_VERSION = 8
-SOURCE_CACHE_SCHEMA_VERSION = 2
+SOURCE_CACHE_SCHEMA_VERSION = 3
 HISTORICAL_CANDIDATE_PARSE = "legacy-overlay-evidence-reconciled-v3"
 
 LEGACY_RAW = "legacy_raw"

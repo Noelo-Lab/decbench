@@ -46,6 +46,7 @@ _FUNCTION_MARKER = re.compile(
 _COMPUTED_GOTO = re.compile(r"\bgoto\s*\*")
 # `while (<integer literal>)` / `while (true)` loop heads; the lookahead skips the tail of a do-while
 _CONST_WHILE = re.compile(r"\bwhile\s*\(\s*([-+]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)[uUlL]*|true)\s*\)(?!\s*;)")
+_BARE_LOOP_END = re.compile(r"\s*}")
 
 
 def _is_nonzero_literal(token: str) -> bool:
@@ -131,7 +132,9 @@ def canonicalize_infinite_loops(text: str) -> str:
     counts; ``while (0)`` is a dead loop and is kept. Applied to source and
     decompiled C alike, so both sides of GED see one spelling. ``do { } while (1);``
     is left alone: it has no ``for`` form, and the lookahead keeps its tail from
-    being rewritten. Comments and string/char literals are not touched.
+    being rewritten. Binja prints an empty loop as a bare head before the closing
+    brace; it gets an empty body, since Joern rejects a bare ``for (;;)``.
+    Comments and string/char literals are not touched.
     """
     code = _mask_c_noncode(text)
     pieces: list[str] = []
@@ -140,7 +143,7 @@ def canonicalize_infinite_loops(text: str) -> str:
         if not _is_nonzero_literal(match.group(1)):
             continue
         pieces.append(text[pos : match.start()])
-        pieces.append("for (;;)")
+        pieces.append("for (;;);" if _BARE_LOOP_END.match(code, match.end()) else "for (;;)")
         pos = match.end()
     pieces.append(text[pos:])
     return "".join(pieces)

@@ -600,7 +600,10 @@ content of the stripped `.i` input; O0 source CFGs must never be reused for O2
 or O2-noinline merely because the project is the same. Neither key names the
 parser, so a parser change must bump both `CHECKPOINT_SCHEMA_VERSION` and
 `SOURCE_CACHE_SCHEMA_VERSION` (the Rust Joern switch moved them to 8 and 2;
-caches live under `ged_src/v<N>/`). It also writes
+caches live under `ged_src/v<N>/`). A change to how `decbench/utils/cfg.py`
+rewrites source text must bump `SOURCE_CACHE_SCHEMA_VERSION` as well as GED's
+`cache_version`, or cached source CFGs are compared with decompiled CFGs built
+under the new rules (it is 3 since constant-true loops are rewritten). It also writes
 `ged_large_graph_audit.json`, containing separate per-decompiler censuses for
 the CFG inputs seen by the historical 60-node evaluator and the corrected
 same-optimization/macro-expanded inputs, graph sizes and methods, and old/new
