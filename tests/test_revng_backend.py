@@ -23,6 +23,7 @@ from decbench.decompilers.revng import (
 )
 from decbench.metrics.type_match import TypeMatchMetric
 from decbench.models.decompilation import FunctionDecompilation, VariableInfo
+from decbench.scoring.function_data_builder import _is_unresolved_name
 from decbench.utils.binfmt import BinInfo
 
 HEADER = """
@@ -171,6 +172,31 @@ def test_decompile_maps_addresses_and_keeps_types(
     assert "if (argument_0 < 4UL)" in function.decompiled_code
     assert [v.stack_offset for v in function.variables] == [None, -40, -32, -16]
     assert result.decompiler.failed_functions == []
+
+
+def test_failed_functions_are_reported_as_unnamed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = "decbench.decompilers.revng"
+    monkeypatch.setattr(f"{module}.binfmt.detect", lambda _: BinInfo("elf", "x86-64", 64))
+    monkeypatch.setattr(f"{module}.common.elf_min_vaddr", lambda _: 0x400000)
+    monkeypatch.setattr(f"{module}.common.elf_text_ranges", lambda _: None)
+    decompiler = RevngDecompiler()
+    monkeypatch.setattr(decompiler, "is_available", lambda: True)
+    payload: dict[str, Any] = {
+        "functions": {KEY: DOCUMENT},
+        "types": HEADER,
+        "status": {"load_address": 0x400000, "failed": ["/function/0x402000:Code_x86_64"]},
+        "error": None,
+    }
+    monkeypatch.setattr(decompiler, "_run_driver", lambda *_: payload)
+    binary = tmp_path / "bin"
+    binary.write_bytes(b"")
+
+    result = decompiler.decompile_binary(binary, function_names={0x401000, 0x402000})
+
+    assert result.decompiler.failed_functions == ["sub_402000"]
+    assert _is_unresolved_name(result.decompiler.failed_functions[0])
 
 
 def _driver_project(tmp_path: Path) -> tuple[Any, list[tuple[str, ...]]]:

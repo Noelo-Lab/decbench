@@ -388,7 +388,7 @@ class RevngDecompiler(DockerizedDecompiler):
             )
 
         failed = [
-            key
+            f"sub_{address:x}"
             for key in status.get("failed") or []
             if (address := file_address(key)) is not None
             and (addr_targets is None or common._addr_matches(address, addr_targets))
