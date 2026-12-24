@@ -66,7 +66,7 @@ def list_metrics() -> None:
 @click.command("decompiler-build")
 @click.argument("name")
 def decompiler_build(name: str) -> None:
-    """Build the Docker image for a decompiler (reko/retdec/r2dec/manifold)."""
+    """Build the Docker image for a decompiler (reko/retdec/r2dec/revng/manifold)."""
     from rich.console import Console
 
     import decbench.decompilers  # noqa: F401  (register backends)

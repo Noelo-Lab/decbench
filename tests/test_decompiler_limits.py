@@ -422,23 +422,21 @@ def test_decompile_worker_receives_resolved_binary_timeout(
 
 
 @pytest.mark.parametrize(
-    ("name", "selected_via", "expected_via"),
+    ("name", "expected_via"),
     [
-        ("angr", "raw", "raw"),
-        ("binja", "raw", "raw"),
-        ("dewolf", "raw", "raw"),
-        ("ghidra", "raw", "raw"),
-        ("ida", "raw", "raw"),
-        ("kuna", "raw", "raw"),
-        ("r2dec", "docker", "docker"),
-        ("r2dec", "native", "native"),
-        ("glaurung", "raw", None),
+        ("angr", "raw"),
+        ("binja", "raw"),
+        ("dewolf", "raw"),
+        ("ghidra", "raw"),
+        ("ida", "raw"),
+        ("kuna", "raw"),
+        ("r2dec", "docker"),
+        ("glaurung", None),
     ],
 )
 def test_native_producers_seed_progress_metadata_before_decompilation(
     tmp_path: Path,
     name: str,
-    selected_via: str,
     expected_via: str | None,
 ) -> None:
     from decbench.pipeline import decompile as pipeline_decompile
@@ -451,7 +449,6 @@ def test_native_producers_seed_progress_metadata_before_decompilation(
         id=f"{name}@requested",
         image="decbench/r2dec:test",
         get_version=lambda: "realized-version",
-        _select_path=lambda: selected_via,
     )
 
     pipeline_decompile._seed_progress(
@@ -620,3 +617,36 @@ def test_cgroup_limit_kills_the_whole_descendant_tree(tmp_path: Path) -> None:
     while running() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not running()
+
+
+def test_registered_r2dec_backend_seeds_progress(tmp_path: Path) -> None:
+    from decbench.decompilers.registry import DecompilerRegistry
+    from decbench.pipeline import decompile as pipeline_decompile
+
+    binary = tmp_path / "target"
+    binary.touch()
+    progress_path = tmp_path / "result.pkl"
+    decompiler = DecompilerRegistry.get("r2dec")
+
+    pipeline_decompile._seed_progress(decompiler, binary, tmp_path, progress_path)
+
+    assert pickle.loads(progress_path.read_bytes()).decompiler.extra["via"] == "docker"
+
+
+def test_progress_checkpoints_are_rate_limited(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from decbench.decompilers.raw import common
+
+    clock = [100.0]
+    monkeypatch.setattr(common.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(common.pickle, "dumps", lambda _result: clock.__setitem__(0, clock[0] + 1))
+    progress_path = tmp_path / "result.pkl"
+
+    assert common.progress_due(None) is False
+    assert common.progress_due(progress_path) is True
+    common.dump_progress(progress_path, None)  # type: ignore[arg-type]
+    clock[0] += 9.0
+    assert common.progress_due(progress_path) is False
+    clock[0] += 1.0
+    assert common.progress_due(progress_path) is True

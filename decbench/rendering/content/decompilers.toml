@@ -49,7 +49,7 @@ display_name = "Hex-Rays"
 url = "https://hex-rays.com/ida-pro/"
 license = "closed-source"
 logo = true
-version_overrides = { "920" = "9.2" }
+version_overrides = { "920" = "9.2", "950" = "9.5" }
 
 [[decompiler]]
 id = "binja"
@@ -72,7 +72,7 @@ display_name = "r2dec"
 url = "https://github.com/wargio/r2dec-js"
 license = "open-source"
 logo = true
-version_overrides = { "r2-6.0.8" = "r2 6.0.8" }
+version_overrides = { "r2-6.0.8" = "r2 6.0.8", "6.2.0-r2_6.2.6" = "6.2.0 (r2 6.2.6)" }
 
 [[decompiler]]
 id = "dewolf"
@@ -80,6 +80,13 @@ display_name = "dewolf"
 url = "https://github.com/fkie-cad/dewolf"
 license = "open-source"
 logo = true
+
+[[decompiler]]
+id = "revng"
+display_name = "rev.ng"
+url = "https://rev.ng"
+license = "open-source"
+version_overrides = { "20261210-79e6304" = "2026-12-10" }
 
 [[decompiler]]
 id = "manifold"

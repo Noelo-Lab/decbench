@@ -62,6 +62,7 @@ CANONICAL_DECOMPILERS = (
     "kuna",
     "r2dec",
     "dewolf",
+    "revng",
     "codex",
     "codex@gpt-6-astra",
     "claude-code",

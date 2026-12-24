@@ -285,6 +285,10 @@ ADDRESS_CORRESPONDENCE_BACKENDS = frozenset(
 )
 
 
+#: Fallback producers whose ``var_<n>`` names are ordinals, not frame offsets.
+ORDINAL_NAME_BACKENDS = frozenset({"revng"})
+
+
 def uses_legacy_correspondence(decompiler_name: str | None) -> bool:
     """Whether a producer uses the caveated no-address fallback.
 
@@ -841,7 +845,7 @@ class TypeMatchMetric(Metric):
     display_name = "Type Correctness"
     description = "Accuracy of variable type recovery vs DWARF ground truth"
 
-    cache_version = "19"
+    cache_version = "20"
 
     weight = 1.0
     lower_is_better = False
@@ -895,7 +899,7 @@ class TypeMatchMetric(Metric):
                 backend
             ) or has_line_address_evidence(decompiled)
         if not address_provenance:
-            return self._legacy_value(decompiled, ground_truth_vars, calibration_shift)
+            return self._legacy_value(decompiled, ground_truth_vars, calibration_shift, backend)
 
         raw_variables = list(getattr(decompiled, "variables", []) or [])
         if not raw_variables and decompiled.decompiled_code:
@@ -1131,12 +1135,15 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         calibration_shift: int | None,
+        backend: str | None = None,
     ) -> MetricValue:
         """Score a producer with no address provenance through the legacy correspondence."""
 
         variables = list(getattr(decompiled, "variables", []) or [])
+        ordinal_names = str(backend or "").split("@", 1)[0] in ORDINAL_NAME_BACKENDS
         key_inputs = [
             "legacy_name",
+            ordinal_names,
             [
                 {
                     "name": variable.name,
@@ -1158,6 +1165,7 @@ class TypeMatchMetric(Metric):
                 decompiled,
                 ground_truth_vars,
                 calibration_shift,
+                ordinal_names,
             ),
         )
 
@@ -1166,6 +1174,7 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         calibration_shift: int | None,
+        ordinal_names: bool = False,
     ) -> MetricValue:
         """Legacy correspondence: ABI arguments, calibrated stack offsets, then exact name."""
 
@@ -1175,15 +1184,16 @@ class TypeMatchMetric(Metric):
             parsed = parse_c_variables(decompiled.decompiled_code, decompiled.name)
             decompiled = decompiled.model_copy(update={"variables": parsed})
 
-        decomp_stack_vars = sum(
-            1 for v in decompiled.variables if _legacy_effective_offset(v) is not None
-        )
+        if ordinal_names:
+            var_offsets = [v.stack_offset for v in decompiled.variables]
+        else:
+            var_offsets = [_legacy_effective_offset(v) for v in decompiled.variables]
 
         value = self._match_structured(
             decompiled,
             ground_truth_vars,
             gt_stack_vars,
-            decomp_stack_vars,
+            var_offsets,
             calibration_shift,
         )
 
@@ -1203,7 +1213,7 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         gt_stack_vars: int,
-        decomp_stack_vars: int,
+        var_offsets: list[int | None],
         calibration_shift: int | None = None,
     ) -> MetricValue:
         """LEGACY correspondence: arg position, then stack offset, then exact name.
@@ -1216,8 +1226,8 @@ class TypeMatchMetric(Metric):
         gt_offsets: list[int] = []
         for gv in ground_truth_vars:
             gt_offsets.extend(gv.get("rbp_offset", []))
-        var_offsets: list[int | None] = [_legacy_effective_offset(v) for v in decompiled.variables]
         decomp_offsets = [o for o in var_offsets if o is not None]
+        decomp_stack_vars = len(decomp_offsets)
         gt_off_set = set(gt_offsets)
 
         def _aligned(kk: int | None) -> int:

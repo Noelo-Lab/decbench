@@ -30,6 +30,7 @@ _AGG_RETURN = re.compile(r"^([A-Za-z_][\w ]*?)\s*\[\d+\]\s+([A-Za-z_]\w*\s*\()",
 
 # ``@`` is not legal C and breaks Joern's parse for the whole function.
 _REG_ANNOTATION = re.compile(r"\s*@\s*[a-z]\w+\b")
+_ARRAY_TYPE_DECL = re.compile(r"^([ \t]+\w[\w \t*]*?)[ \t]*((?:\[\d+\])+)[ \t]+(\w+)[ \t]*;", re.M)
 _PREPROCESSOR_CONTROL = re.compile(
     r"^\s*#\s*(?:define|undef|if|ifdef|ifndef|elif|else|endif)\b",
     re.M,
@@ -153,11 +154,12 @@ def sanitize_decompiled_c(text: str) -> str:
     """Clean decompiler-specific C quirks that break Joern's parser.
 
     GED only cares about CFG *structure*, so these edits are purely to make the
-    body parseable — they never touch control flow. Five quirks:
+    body parseable — they never touch control flow. Six quirks:
 
     * **Aggregate/array return type** (angr/ghidra): ``T [N] name(...)``
       is rewritten to ``T name(...)``. Anchored to the start of a line so a real
       in-body array declaration (``char buf[16];``) is never rewritten.
+    * **Array type on a local** (r2dec): ``char [2] s;`` becomes ``char s[2];``.
     * **Register annotation** (binja): `` @ rax`` (and friends) is stripped — ``@``
       is not valid C.
     * **128-bit types** (ida): ``__int128`` is widened to ``long long`` (the exact
@@ -168,6 +170,7 @@ def sanitize_decompiled_c(text: str) -> str:
       cannot void the whole file's parse (see :func:`escape_literal_control_bytes`).
     """
     text = _AGG_RETURN.sub(r"\1 \2", text)
+    text = _ARRAY_TYPE_DECL.sub(r"\1 \3\2;", text)
     text = _REG_ANNOTATION.sub("", text)
     text = text.replace("unsigned __int128", "unsigned long long").replace("__int128", "long long")
     text = rewrite_computed_gotos(text)

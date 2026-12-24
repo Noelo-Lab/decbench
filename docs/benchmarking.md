@@ -36,7 +36,7 @@ finalization path below remain separate from this in-process coordinator.
   `source /home/mahaloz/.virtualenvs/decbench/bin/activate`. (The package
   itself supports >=3.10 per pyproject.toml; only the dewolf sidecar venv
   still runs 3.10.)
-- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec images
+- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec/rev.ng images
   and the `decbench-compile` cross-compile image.
 - `pygraphviz` builds against the system `libgraphviz-dev` (installed).
 - The canonical `angr`/`ghidra`/`ida`/`binja` backends drive each tool's native
@@ -60,7 +60,11 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
   `~/.binaryninja/license.dat` — a Commercial/Ultimate license is required
   for headless use, and it must cover the installed version.
 - **r2dec** — the real radare2 `pdd` plugin through the version-matched
-  `decbench/r2dec:6.2.0` image. The backend is unavailable until it is built.
+  `decbench/r2dec:6.2.0-r2_6.2.6` image (r2dec 6.2.0 on radare2 6.2.6). The
+  backend is unavailable until it is built.
+- **rev.ng** — a digest-pinned nightly, `decbench/revng:20261210-79e6304`,
+  built by `decbench decompiler-build revng`. It is single-threaded and lifts a
+  whole binary at once: expect minutes for a few hundred functions.
 - **dewolf** — fkie-cad/dewolf, a Binary-Ninja research decompiler run OUT OF
   PROCESS in its own py3.10 venv at `/home/mahaloz/.virtualenvs/dewolf` with
   the repo at `/home/mahaloz/ctf/tools/dewolf`; see `raw/dewolf_raw.py` +
@@ -447,7 +451,7 @@ are bundled gnulib in some binaries. So the driver (a) filters decompilation
 to the project's own source functions via DWARF `decl_file`
 (`project_source_functions`), (b) imposes a hard per-binary timeout via
 killable subprocess, (c) recovers partial results on timeout
-(`decompile_binary(progress_path=...)` pickles after each function), and
+(`decompile_binary(progress_path=...)` pickles as functions finish), and
 (d) runs directed graph isomorphism for every CFG pair, then caps VJ-GED to
 non-isomorphic CFGs ≤ `DECBENCH_GED_MAX_NODES` nodes. VJ-GED uses a compiled
 linear-assignment solver with the same cost model as cfgutils' pure-Python

@@ -643,7 +643,7 @@ class R2DecDecompiler(DockerizedDecompiler):
 
     name = "r2dec"
     display_name = "r2dec"
-    image = "decbench/r2dec:6.2.0"
+    image = "decbench/r2dec:6.2.0-r2_6.2.6"
     dockerfile = "r2dec.Dockerfile"
 
     def decompile_binary(
