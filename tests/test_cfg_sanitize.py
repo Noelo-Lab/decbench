@@ -80,6 +80,10 @@ class TestSanitizeDecompiledC:
     def test_does_not_rewrite_in_body_array_declaration(self) -> None:
         assert "char buf[16];" in sanitize_decompiled_c("int f(void)\n{\n    char buf[16];\n}\n")
 
+    def test_array_type_on_a_local_moves_to_the_name(self) -> None:
+        code = "int f(void)\n{\n    char [2] s;\n    x [2];\n}\n"
+        assert sanitize_decompiled_c(code) == code.replace("char [2] s;", "char s[2];")
+
     def test_still_strips_register_annotation(self) -> None:
         assert sanitize_decompiled_c("int f(char arg3 @ rax)") == "int f(char arg3)"
 
