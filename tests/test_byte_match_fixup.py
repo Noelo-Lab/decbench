@@ -29,6 +29,11 @@ class TestSanitizeTokens:
         out = sanitize_tokens("int __cdecl g(int a)")
         assert "__cdecl" not in out and "g(int a)" in out
 
+    def test_radare2_global_names_become_their_address(self) -> None:
+        assert sanitize_tokens("a = *(global.0x1f);") == "a = *(0x1f);"
+        assert sanitize_tokens("a = global.buf.0x1f;") == "a = 0x1f;"
+        assert sanitize_tokens('f("global.0x1f");') == 'f("global.0x1f");'
+
 
 class TestNormalizeOperands:
     def test_branch_target_blanked(self) -> None:
@@ -67,6 +72,10 @@ class TestNormalizeOperands:
 
 @needs_gcc
 class TestCompileWithFixup:
+    def test_undefined_type_named_struct_gets_its_members(self) -> None:
+        code = "long f(struct_4 *a0) { return a0->field_0x10 + a0->field_0x18; }"
+        assert compile_with_fixup(code, "f").compilable
+
     def test_plain_function_compiles(self) -> None:
         res = compile_with_fixup("int add(int a, int b) { return a + b; }", "add")
         assert res.compilable
