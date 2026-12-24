@@ -319,7 +319,7 @@ otherwise; flags read from the DWARF producer), via `decbench/utils/binfmt.py`.
 Returns a non-scoring result (an **abstention**, not a 0) if that toolchain
 isn't installed — don't fake a wrong-arch recompile. Works on ELF and PE.
 
-### The two fairness passes (`cache_version="8"`)
+### The two fairness passes (`cache_version="9"`)
 
 Raw decompiler output rarely recompiles as-is (pseudo-types like
 `undefined4`, illegal tokens like `GLIBC_2.2.5::stderr`), so naive
@@ -332,7 +332,7 @@ before changing them, and bump `cache_version` if you do:
    token sanitization plus a **deterministic, gcc-diagnostic-driven
    self-repair loop** that
    injects ONLY what the compiler reports missing (pseudo-type typedefs,
-   IDA/Ghidra helper macros, libc + the decompiler's OWN sibling prototypes
+   IDA/Ghidra helper macros, C23 `nullptr`/`true`/`false`, libc + the decompiler's OWN sibling prototypes
    via `derive_context_decls`, synthesized structs, width-typed globals,
    positional edits) and never redefines what the decompiler declared. This
    *maximizes compilation* uniformly (sailr O0 compile rate ~20-79% raw →
