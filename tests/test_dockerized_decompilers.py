@@ -334,6 +334,18 @@ def test_r2_make_function_names_from_code_and_relabels() -> None:
     assert R2DecDecompiler._make_function("fcn.x", 0x1, "   ", None) is None
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "r2dec has crashed (info: /in/libselinux.so.1 @ 0x109ba).\n"
+        "Please report the bug at https://github.com/wargio/r2dec-js/issues",
+        "Error: no data available.\nPlease analyze the function/binary first.",
+    ],
+)
+def test_r2dec_error_text_is_not_a_function(message: str) -> None:
+    assert R2DecDecompiler._make_function("sym.foo", 0x1000, message, None) is None
+
+
 def test_r2_make_function_rebases_and_filters_thumb_provenance() -> None:
     provenance = {
         "addr": 0x5001,

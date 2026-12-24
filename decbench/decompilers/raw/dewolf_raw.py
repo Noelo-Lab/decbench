@@ -45,6 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -65,6 +66,9 @@ from decbench.models.decompilation import (
 _l = logging.getLogger(__name__)
 
 _DRIVER = Path(__file__).with_name("dewolf_driver.py")
+
+#: dewolf returns this text, after any struct definitions, instead of raising.
+_FAILURE_BANNER = re.compile(r"^Decompilation Failed!$", re.MULTILINE)
 
 
 @register_decompiler("dewolf")
@@ -280,6 +284,10 @@ class RawDewolfDecompiler(Decompiler):
                         name = str(obj.get("name") or "")
                         code = obj.get("code") or ""
                         if not name or not code:
+                            continue
+                        if _FAILURE_BANNER.search(code):
+                            with lock:
+                                failed_functions.append(name)
                             continue
                         fd = FunctionDecompilation(
                             name=name,
