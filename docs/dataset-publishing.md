@@ -9,7 +9,7 @@ not diverge from them.
 
 - **Source data**: a completed results tree (normally `results/full_run`). Its
   `function_results.json` (schema v2) is the authoritative index of projects,
-  binaries, functions, and decompiler columns. The seven full-corpus backends
+  binaries, functions, and decompiler columns. The eight full-corpus backends
   and whichever sample-set-only columns are present are read from that file;
   counts flow from the tree at publish time, not from this doc.
 - **Dataset repo**: `~/github/decbench-dataset`, a HuggingFace *dataset* git repo
