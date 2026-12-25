@@ -57,6 +57,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from decbench.utils.cfg import parenthesize_struct_values
+
 # Forces ASCII quoting in gcc diagnostics so the repair regexes below match.
 _C_LOCALE_ENV = {**os.environ, "LC_ALL": "C", "LANG": "C", "LANGUAGE": "C"}
 _Q = r"['‘’“”]"
@@ -68,7 +70,9 @@ _ANNOTATION_KEYWORDS = re.compile(
     r"\b__(?:noreturn|pure|const|packed|noreturn__|hidden|usercall|userpurge"
     r"|cdecl|stdcall|fastcall|thiscall|vectorcall)\b"
 )
-_ANNOTATION_CALLS = re.compile(r'\b__convention\s*\([^)]*\)|\b__(?:reg|stack)\s*\("[^"]*"\)')
+_ANNOTATION_CALLS = re.compile(
+    r'\b__convention\s*\([^)]*\)|\b__(?:reg|stack|location)\s*\("[^"]*"\)'
+)
 
 _AT_REG = re.compile(r"\s@\s*\w+|@<[\w:.,]*>|\b__spoils<[\w:.,]*>")
 _U_SHIFT = re.compile(r"(?<=\s)u(>>=|>>|<<=|<<)(?=\s)")
@@ -596,6 +600,7 @@ def sanitize_tokens(code: str) -> str:
     code = _sub_outside_strings(_ANNOTATION_KEYWORDS, "", code)
     code = _ANNOTATION_CALLS.sub("", code)
     code = _sub_outside_strings(_AT_REG, "", code)
+    code = parenthesize_struct_values(code)
     code = _sub_outside_strings(_U_SHIFT, r"\1", code)
     code = _sub_outside_strings(_VOID_DEREF, "*(unsigned long *)", code)
     code = _sub_outside_strings(

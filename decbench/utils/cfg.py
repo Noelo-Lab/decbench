@@ -30,6 +30,10 @@ _AGG_RETURN = re.compile(r"^([A-Za-z_][\w ]*?)\s*\[\d+\]\s+([A-Za-z_]\w*\s*\()",
 
 # ``@`` is not legal C and breaks Joern's parse for the whole function.
 _REG_ANNOTATION = re.compile(r"\s*@\s*(?:[a-z]\w+\b|<[\w:.,]*>)|\b__spoils<[\w:.,]*>\s*")
+_STRUCT_VALUE = re.compile(r"(?<=[=(,])(\s*)((?:struct|union)\s+\w+)(?=\s*\{\s*\.)")
+_ANON_STRUCT_VALUE = re.compile(
+    r"^(\s*)([^\s=][^=\n]*?)(\s*=\s*)(?:struct|union)(?=\s*\{\s*\.)", re.M
+)
 _ARRAY_TYPE_DECL = re.compile(r"^([ \t]+\w[\w \t*]*?)[ \t]*((?:\[\d+\])+)[ \t]+(\w+)[ \t]*;", re.M)
 _PREPROCESSOR_CONTROL = re.compile(
     r"^\s*#\s*(?:define|undef|if|ifdef|ifndef|elif|else|endif)\b",
@@ -150,11 +154,21 @@ def canonicalize_infinite_loops(text: str) -> str:
     return "".join(pieces)
 
 
+def parenthesize_struct_values(text: str) -> str:
+    """Turn Binary Ninja's struct values into C compound literals.
+
+    ``x = struct T { .a = 1 }`` becomes ``x = (struct T) { .a = 1 }``; a value whose
+    struct has no name takes the type of the variable it is assigned to.
+    """
+    text = _STRUCT_VALUE.sub(r"\1(\2)", text)
+    return _ANON_STRUCT_VALUE.sub(r"\1\2\3(__typeof__(\2))", text)
+
+
 def sanitize_decompiled_c(text: str) -> str:
     """Clean decompiler-specific C quirks that break Joern's parser.
 
     GED only cares about CFG *structure*, so these edits are purely to make the
-    body parseable — they never touch control flow. Six quirks:
+    body parseable — they never touch control flow. Seven quirks:
 
     * **Aggregate/array return type** (angr/ghidra): ``T [N] name(...)``
       is rewritten to ``T name(...)``. Anchored to the start of a line so a real
@@ -162,6 +176,8 @@ def sanitize_decompiled_c(text: str) -> str:
     * **Array type on a local** (r2dec): ``char [2] s;`` becomes ``char s[2];``.
     * **Register annotation** (binja, ida): `` @ rax``, ``@<eax>`` and ``__spoils<R1>``
       are stripped — none of them is valid C.
+    * **Struct value** (binja): ``x = struct T { .a = 1 };`` becomes the compound
+      literal ``x = (struct T) { .a = 1 };`` — see :func:`parenthesize_struct_values`.
     * **128-bit types** (ida): ``__int128`` is widened to ``long long`` (the exact
       width is irrelevant to the CFG).
     * **Computed gotos** (any decompiler emitting GNU C): ``goto *EXPR;`` becomes
@@ -172,6 +188,7 @@ def sanitize_decompiled_c(text: str) -> str:
     text = _AGG_RETURN.sub(r"\1 \2", text)
     text = _ARRAY_TYPE_DECL.sub(r"\1 \3\2;", text)
     text = _REG_ANNOTATION.sub("", text)
+    text = parenthesize_struct_values(text)
     text = text.replace("unsigned __int128", "unsigned long long").replace("__int128", "long long")
     text = rewrite_computed_gotos(text)
     return escape_literal_control_bytes(text)
