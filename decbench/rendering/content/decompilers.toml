@@ -86,6 +86,7 @@ id = "revng"
 display_name = "rev.ng"
 url = "https://rev.ng"
 license = "open-source"
+logo = true
 version_overrides = { "20261210-79e6304" = "2026-12-10" }
 
 [[decompiler]]
