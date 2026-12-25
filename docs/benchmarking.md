@@ -53,7 +53,8 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 - **angr** — pip.
 - **Ghidra 12.1 and 12.0** — `/home/mahaloz/bin/ghidra_12.{1,0}`, via
   pyghidra; export `GHIDRA_INSTALL_DIR` for the unversioned default.
-- **IDA Pro 9.2 idalib** — at `/home/mahaloz/ctf/tools/idapro_9.2`.
+- **IDA Pro 9.5 idalib** — at `/home/mahaloz/ctf/tools/idapro_9.5`; the license must be
+  accepted once in the GUI before headless runs work.
 - **Binary Ninja 5.3** (core 5.3.9757) — install at
   `/home/mahaloz/ctf/tools/binja/binaryninja`; added to the venv via a
   `binaryninja.pth` in site-packages; needs a license at
