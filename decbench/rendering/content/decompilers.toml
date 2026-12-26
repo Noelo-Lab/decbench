@@ -141,6 +141,11 @@ license = "closed-source"
 logo = true
 
 [[decompiler]]
+id = "centrifuge"
+display_name = "Centrifuge"
+license = "closed-source"
+
+[[decompiler]]
 id = "claude-code"
 display_name = "Claude Code"
 url = "https://claude.com/claude-code"

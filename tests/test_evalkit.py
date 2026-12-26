@@ -535,6 +535,22 @@ def test_ingest_partial_submission_failed_functions(tree_copy: Path, tmp_path: P
     assert any("1/2 manifest" in w for w in summary.warnings)
 
 
+def test_ingest_counts_a_labelled_failure_stub_as_failed(tree_copy: Path, tmp_path: Path) -> None:
+    truth = _nm_addrs(tree_copy / "O0" / "proj1" / "compiled" / "prog1")
+    sub = _packaged_dir(
+        tmp_path,
+        {"sub_a": f"0x{truth['add_nums']:x}", "sub_b": f"0x{truth['mul_nums']:x}"},
+        "void sub_a(void) {\n// failed to build CFG\n    return;\n}\n\n"
+        "void sub_b(void) { return; }\n",
+    )
+    summary = ingest_submission(sub, tree_copy, "stubdec", evaluate=False)
+    assert summary.n_failed == 1
+    assert any("sub_a is only the tool's failure message" in w for w in summary.warnings)
+    result = _load_dec_result(tree_copy, "proj1", "prog1", "stubdec")
+    assert result.decompiler.failed_functions == ["add_nums"]
+    assert set(result.functions) == {"mul_nums"}, "an unlabelled empty function is real output"
+
+
 def test_ingest_drops_extra_and_unparseable_addresses(tree_copy: Path, tmp_path: Path) -> None:
     truth = _nm_addrs(tree_copy / "O0" / "proj1" / "compiled" / "prog1")
     funcs = {

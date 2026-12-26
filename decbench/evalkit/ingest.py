@@ -21,7 +21,9 @@ Drop/count semantics: a submitted function whose address is not one of the
 frozen manifest's addresses for its (project, opt, binary) slice is dropped
 with a warning and counted in ``n_dropped_extra`` (an unparseable address is
 counted there too — it cannot be attributed to any manifest function).
-Manifest functions absent from the submission become ``failed_functions``.
+Manifest functions absent from the submission become ``failed_functions``, and
+so does a stub that holds only the tool's own failure message: an empty body has
+the same CFG as any straight-line function and would otherwise score as perfect.
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ _l = logging.getLogger(__name__)
 KIT_FORMAT_VERSION = 1
 
 _DEC_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_FAILURE_WORD = re.compile(r"\bfail(?:ed|ure)\b", re.IGNORECASE)
+_EMPTY_BODY = re.compile(r"\{\s*(?:return\s*;\s*)?\}\s*$")
 
 # Every column whose published GED lives in the overlay. `reeval_ged.py` rebuilds
 # `ged_new.json` from scratch and keeps only the slices of the decompilers it was
@@ -75,6 +80,7 @@ _REEVAL_DEFAULTS = (
     "ventris",
     "psalms",
     "similarity",
+    "centrifuge",
 )
 
 
@@ -290,6 +296,14 @@ def _extract_definition(text: str, name: str) -> str | None:
     return None
 
 
+def _is_failure_stub(code: str) -> bool:
+    """Whether ``code`` is an empty function whose comment reports a failure."""
+    return bool(
+        _EMPTY_BODY.search(_COMMENT.sub("", code))
+        and any(_FAILURE_WORD.search(note) for note in _COMMENT.findall(code))
+    )
+
+
 def _build_entry(
     tree: Path,
     manifest: set[tuple[str, str, str, str]],
@@ -391,6 +405,13 @@ def _build_entry(
             _warn(
                 warnings,
                 f"{where}: no definition of {sub_name} found in {c_name} — "
+                f"{dwarf_name} counts as failed",
+            )
+            continue
+        if _is_failure_stub(code):
+            _warn(
+                warnings,
+                f"{where}: {sub_name} is only the tool's failure message — "
                 f"{dwarf_name} counts as failed",
             )
             continue
