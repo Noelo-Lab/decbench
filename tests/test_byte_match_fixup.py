@@ -34,6 +34,14 @@ class TestSanitizeTokens:
         code = 'char f@<R1>(int a1@<R0>) { g("x@<y>"); }'
         assert sanitize_tokens(code) == 'char f(int a1) { g("x@<y>"); }'
 
+    def test_strips_binja_location_annotations(self) -> None:
+        out = sanitize_tokens('int64_t f(int a __location("rax")) __location("zmm0")')
+        assert "__location" not in out and "zmm0" not in out
+
+    def test_binja_struct_values_become_compound_literals(self) -> None:
+        out = sanitize_tokens("struct tm t = struct tm { .tm_year = 1 };")
+        assert out == "struct tm t = (struct tm) { .tm_year = 1 };"
+
     def test_radare2_global_names_become_their_address(self) -> None:
         assert sanitize_tokens("a = *(global.0x1f);") == "a = *(0x1f);"
         assert sanitize_tokens("a = global.buf.0x1f;") == "a = 0x1f;"

@@ -95,6 +95,20 @@ class TestSanitizeDecompiledC:
         code = "char f@<R1>(int a1@<R0>, char a2@<edx:eax>)\nvoid __spoils<R1,LR> g()"
         assert sanitize_decompiled_c(code) == "char f(int a1, char a2)\nvoid g()"
 
+    def test_struct_values_become_compound_literals(self) -> None:
+        code = (
+            "struct iovec v = struct iovec {\n    .iov_len = 4\n};\n"
+            "u.tv = struct {\n    .a = 1\n};"
+        )
+        assert sanitize_decompiled_c(code) == (
+            "struct iovec v = (struct iovec) {\n    .iov_len = 4\n};\n"
+            "u.tv = (__typeof__(u.tv)) {\n    .a = 1\n};"
+        )
+
+    def test_struct_definitions_are_untouched(self) -> None:
+        code = "struct iovec {\n    int a;\n};\nstruct iovec v = {\n    .a = 1\n};"
+        assert sanitize_decompiled_c(code) == code
+
     def test_still_widens_int128(self) -> None:
         assert sanitize_decompiled_c("unsigned __int128 x;") == "unsigned long long x;"
 

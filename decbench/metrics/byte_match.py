@@ -230,7 +230,7 @@ class ByteMatchMetric(Metric):
     requires_source_cfg = False
     requires_decompiled_cfg = False
 
-    cache_version = "10"
+    cache_version = "12"
 
     def __init__(self, config: MetricConfig | None = None):
         super().__init__(config)
