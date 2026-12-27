@@ -18,6 +18,7 @@ backend to produce the same output contract:
   is even; angr reports Thumb entries odd).
 * ``narrow_to_source`` — the optional ``function_names`` restriction, falling
   back to everything if no requested address matches.
+* ``progress_due`` — rate-limits per-function checkpoints.
 * ``dump_progress`` — the atomic partial-result pickle used by the run driver
   to recover a process that is killed by a hard timeout.
 * ``extract_metrics`` — the gotos/bools structure counts.
@@ -31,6 +32,7 @@ from __future__ import annotations
 import bisect
 import logging
 import pickle
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -323,6 +325,34 @@ def extract_metrics(code: str) -> dict[str, Any]:
     }
 
 
+PROGRESS_MIN_INTERVAL_SECONDS = 2.0
+PROGRESS_MAX_OVERHEAD = 0.1
+
+_progress_started: dict[Path, float] = {}
+_progress_finished: dict[Path, tuple[float, float]] = {}
+
+
+def progress_due(progress_path: Path | None) -> bool:
+    """Whether a per-function backend should checkpoint now.
+
+    Every checkpoint rewrites the whole partial result, so one per function is
+    quadratic in the function count and eats into the binary's time budget. This
+    spaces them at least ``PROGRESS_MIN_INTERVAL_SECONDS`` apart, and far enough
+    that they cost at most ``PROGRESS_MAX_OVERHEAD`` of the run; a killed run
+    loses only the functions finished since the last one.
+    """
+    if progress_path is None:
+        return False
+    now = time.monotonic()
+    if progress_path in _progress_finished:
+        finished, cost = _progress_finished[progress_path]
+        interval = max(PROGRESS_MIN_INTERVAL_SECONDS, cost / PROGRESS_MAX_OVERHEAD)
+        if now - finished < interval:
+            return False
+    _progress_started[progress_path] = now
+    return True
+
+
 def dump_progress(
     progress_path: Path | None,
     result: DecompilationResult,
@@ -341,6 +371,9 @@ def dump_progress(
         tmp.replace(progress_path)
     except Exception:  # noqa: BLE001 - progress dump is best-effort
         pass
+    now = time.monotonic()
+    started = _progress_started.pop(progress_path, now)
+    _progress_finished[progress_path] = (now, now - started)
 
 
 def line_starts(text: str) -> list[int]:

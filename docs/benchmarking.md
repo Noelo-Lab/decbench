@@ -36,7 +36,7 @@ finalization path below remain separate from this in-process coordinator.
   `source /home/mahaloz/.virtualenvs/decbench/bin/activate`. (The package
   itself supports >=3.10 per pyproject.toml; only the dewolf sidecar venv
   still runs 3.10.)
-- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec images
+- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec/rev.ng images
   and the `decbench-compile` cross-compile image.
 - `pygraphviz` builds against the system `libgraphviz-dev` (installed).
 - The canonical `angr`/`ghidra`/`ida`/`binja` backends drive each tool's native
@@ -53,14 +53,19 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 - **angr** — pip.
 - **Ghidra 12.1 and 12.0** — `/home/mahaloz/bin/ghidra_12.{1,0}`, via
   pyghidra; export `GHIDRA_INSTALL_DIR` for the unversioned default.
-- **IDA Pro 9.2 idalib** — at `/home/mahaloz/ctf/tools/idapro_9.2`.
+- **IDA Pro 9.5 idalib** — at `/home/mahaloz/ctf/tools/idapro_9.5`; the license must be
+  accepted once in the GUI before headless runs work.
 - **Binary Ninja 5.3** (core 5.3.9757) — install at
   `/home/mahaloz/ctf/tools/binja/binaryninja`; added to the venv via a
   `binaryninja.pth` in site-packages; needs a license at
   `~/.binaryninja/license.dat` — a Commercial/Ultimate license is required
   for headless use, and it must cover the installed version.
 - **r2dec** — the real radare2 `pdd` plugin through the version-matched
-  `decbench/r2dec:6.2.0` image. The backend is unavailable until it is built.
+  `decbench/r2dec:6.2.0-r2_6.2.6` image (r2dec 6.2.0 on radare2 6.2.6). The
+  backend is unavailable until it is built.
+- **rev.ng** — a digest-pinned nightly, `decbench/revng:20261210-79e6304`,
+  built by `decbench decompiler-build revng`. It is single-threaded and lifts a
+  whole binary at once: expect minutes for a few hundred functions.
 - **dewolf** — fkie-cad/dewolf, a Binary-Ninja research decompiler run OUT OF
   PROCESS in its own py3.10 venv at `/home/mahaloz/.virtualenvs/dewolf` with
   the repo at `/home/mahaloz/ctf/tools/dewolf`; see `raw/dewolf_raw.py` +
@@ -452,7 +457,7 @@ are bundled gnulib in some binaries. So the driver (a) filters decompilation
 to the project's own source functions via DWARF `decl_file`
 (`project_source_functions`), (b) imposes a hard per-binary timeout via
 killable subprocess, (c) recovers partial results on timeout
-(`decompile_binary(progress_path=...)` pickles after each function), and
+(`decompile_binary(progress_path=...)` pickles as functions finish), and
 (d) runs directed graph isomorphism for every CFG pair, then caps VJ-GED to
 non-isomorphic CFGs ≤ `DECBENCH_GED_MAX_NODES` nodes. VJ-GED uses a compiled
 linear-assignment solver with the same cost model as cfgutils' pure-Python
@@ -605,7 +610,10 @@ content of the stripped `.i` input; O0 source CFGs must never be reused for O2
 or O2-noinline merely because the project is the same. Neither key names the
 parser, so a parser change must bump both `CHECKPOINT_SCHEMA_VERSION` and
 `SOURCE_CACHE_SCHEMA_VERSION` (the Rust Joern switch moved them to 8 and 2;
-caches live under `ged_src/v<N>/`). It also writes
+caches live under `ged_src/v<N>/`). A change to how `decbench/utils/cfg.py`
+rewrites source text must bump `SOURCE_CACHE_SCHEMA_VERSION` as well as GED's
+`cache_version`, or cached source CFGs are compared with decompiled CFGs built
+under the new rules (it is 3 since constant-true loops are rewritten). It also writes
 `ged_large_graph_audit.json`, containing separate per-decompiler censuses for
 the CFG inputs seen by the historical 60-node evaluator and the corrected
 same-optimization/macro-expanded inputs, graph sizes and methods, and old/new

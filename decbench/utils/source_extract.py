@@ -33,6 +33,9 @@ from pathlib import Path
 from decbench.utils import binfmt
 from decbench.utils.langs import PREPROC_EXTS, SOURCE_EXTS, strip_source_ext
 
+#: GCC can put these anywhere in a preprocessed unit, even between a name and its "(".
+_LINEMARKER = re.compile(r'\n+# \d+ "[^\n]*\n+')
+
 
 def _dwarf_decl(binary_path: Path) -> dict[str, tuple[str, int]]:
     """Map function name -> (decl_file basename, decl_line) from DWARF.
@@ -272,6 +275,8 @@ def function_source_ex(binary_path: Path | None, func_name: str) -> tuple[str | 
                 continue
             found_name = True
             # decl_line indexes the original source, not the preprocessed line numbers.
+            if not original:
+                text = _LINEMARKER.sub("\n", text)
             hit = original and strip_source_ext(p.stem) == decl_stem
             snippet = extract_from_text(text, func_name, decl_line if hit else 0)
             if snippet:

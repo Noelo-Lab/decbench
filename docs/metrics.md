@@ -118,8 +118,9 @@ Ground truth is the function's OWN parameters and locals: the variables of an
 inlined callee (`DW_TAG_inlined_subroutine`, at `-O2` mostly the parameters of
 glibc's `_FORTIFY_SOURCE` wrappers such as `printf`'s `__fmt`) are not scored,
 since the compiled function usually has no storage for them.
-Current `cache_version="18"`, bumped for scoped syntax-aware declaration parsing,
-aggregate/qualifier normalization, and DWARF restrict-type passthrough.
+Current `cache_version="20"`, bumped to resolve DWARF type and abstract-origin
+references according to their encoded reference form (19), and to stop reading
+rev.ng's ordinal `var_<n>` names as frame offsets in the fallback (20).
 The per-function key covers source and
 decompiler address evidence, argument/stack anchors, recovered types, source
 selection diagnostics, and the matching thresholds.
@@ -318,7 +319,7 @@ otherwise; flags read from the DWARF producer), via `decbench/utils/binfmt.py`.
 Returns a non-scoring result (an **abstention**, not a 0) if that toolchain
 isn't installed — don't fake a wrong-arch recompile. Works on ELF and PE.
 
-### The two fairness passes (`cache_version="7"`)
+### The two fairness passes (`cache_version="12"`)
 
 Raw decompiler output rarely recompiles as-is (pseudo-types like
 `undefined4`, illegal tokens like `GLIBC_2.2.5::stderr`), so naive
@@ -331,7 +332,7 @@ before changing them, and bump `cache_version` if you do:
    token sanitization plus a **deterministic, gcc-diagnostic-driven
    self-repair loop** that
    injects ONLY what the compiler reports missing (pseudo-type typedefs,
-   IDA/Ghidra helper macros, libc + the decompiler's OWN sibling prototypes
+   IDA/Ghidra helper macros, C23 `nullptr`/`true`/`false`, libc + the decompiler's OWN sibling prototypes
    via `derive_context_decls`, synthesized structs, width-typed globals,
    positional edits) and never redefines what the decompiler declared. This
    *maximizes compilation* uniformly (sailr O0 compile rate ~20-79% raw →

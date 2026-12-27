@@ -57,6 +57,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from decbench.utils.cfg import parenthesize_struct_values
+
 # Forces ASCII quoting in gcc diagnostics so the repair regexes below match.
 _C_LOCALE_ENV = {**os.environ, "LC_ALL": "C", "LANG": "C", "LANGUAGE": "C"}
 _Q = r"['‘’“”]"
@@ -68,9 +70,11 @@ _ANNOTATION_KEYWORDS = re.compile(
     r"\b__(?:noreturn|pure|const|packed|noreturn__|hidden|usercall|userpurge"
     r"|cdecl|stdcall|fastcall|thiscall|vectorcall)\b"
 )
-_ANNOTATION_CALLS = re.compile(r'\b__convention\s*\([^)]*\)|\b__(?:reg|stack)\s*\("[^"]*"\)')
+_ANNOTATION_CALLS = re.compile(
+    r'\b__convention\s*\([^)]*\)|\b__(?:reg|stack|location)\s*\("[^"]*"\)'
+)
 
-_AT_REG = re.compile(r"\s@\s*\w+")
+_AT_REG = re.compile(r"\s@\s*\w+|@<[\w:.,]*>|\b__spoils<[\w:.,]*>")
 _U_SHIFT = re.compile(r"(?<=\s)u(>>=|>>|<<=|<<)(?=\s)")
 _VOID_DEREF = re.compile(r"\*\s*\(\s*void\s*\*\s*\)")
 _SUBPIECE = re.compile(r"\b([A-Za-z_]\w*)\._(\d+)_([1248])_")
@@ -83,6 +87,8 @@ _SUBPIECE_TYPES = {
 _GOTO_CAST = re.compile(r"\bgoto\s*\(\s*[^()]*\)\s*\(")
 _ARRAY_RET = re.compile(r"^([A-Za-z_][\w \t]*?(?:\*+[ \t]*)?)\[\d+\][ \t]+(\w+[ \t]*\()", re.M)
 _INT_F_SUFFIX = re.compile(r"(?<![\w.])(\d+)f\b")
+# radare2 names an unlabelled global by its address: ``global.0x1024``, ``global.buf.0x1024``.
+_R2_GLOBAL = re.compile(r"\bglobal\.(?:\w+\.)*(0x[0-9a-fA-F]+)\b")
 
 _STRUCT_TYPEDEF = re.compile(r"typedef\s+struct\s+(\w+)\s*\{[^{}]*\}\s*\1\s*;")
 
@@ -476,6 +482,9 @@ def _helper_macros() -> dict[str, str]:
         "COERCE_DOUBLE": "#define COERCE_DOUBLE(x) (*(double *)&(x))",
         "COERCE_UNSIGNED_INT": "#define COERCE_UNSIGNED_INT(x) (*(unsigned int *)&(x))",
         "COERCE_UNSIGNED_INT64": "#define COERCE_UNSIGNED_INT64(x) (*(unsigned long long *)&(x))",
+        "nullptr": "#define nullptr ((void *)0)",
+        "true": "#define true 1",
+        "false": "#define false 0",
         "__CFADD__": "#define __CFADD__(x, y) ((unsigned long)(x) + (unsigned long)(y)"
         " < (unsigned long)(x))",
         "__CFSUB__": "#define __CFSUB__(x, y) ((unsigned long)(x) < (unsigned long)(y))",
@@ -517,6 +526,10 @@ def _helper_macros() -> dict[str, str]:
         m[f"__ROR{n}__"] = (
             f"#define __ROR{n}__(x, y) ((({t})(x) >> (y))" f" | (({t})(x) << ({bits} - (y))))"
         )
+        for side, name in (("left", "ROL"), ("right", "ROR")):
+            m[f"__builtin_rotate{side}{bits}"] = m[f"__{name}{n}__"].replace(
+                f"__{name}{n}__", f"__builtin_rotate{side}{bits}"
+            )
     widths = {
         1: "unsigned char",
         2: "unsigned short",
@@ -587,6 +600,7 @@ def sanitize_tokens(code: str) -> str:
     code = _sub_outside_strings(_ANNOTATION_KEYWORDS, "", code)
     code = _ANNOTATION_CALLS.sub("", code)
     code = _sub_outside_strings(_AT_REG, "", code)
+    code = parenthesize_struct_values(code)
     code = _sub_outside_strings(_U_SHIFT, r"\1", code)
     code = _sub_outside_strings(_VOID_DEREF, "*(unsigned long *)", code)
     code = _sub_outside_strings(
@@ -597,6 +611,7 @@ def sanitize_tokens(code: str) -> str:
     code = _sub_outside_strings(_GOTO_CAST, "goto *(void *)(", code)
     code = _sub_outside_strings(_ARRAY_RET, lambda m: f"{m.group(1).strip()} *{m.group(2)}", code)
     code = _sub_outside_strings(_INT_F_SUFFIX, r"\1", code)
+    code = _sub_outside_strings(_R2_GLOBAL, r"\1", code)
     code = _dedupe_struct_typedefs(code)
     return code
 
@@ -1258,7 +1273,11 @@ def compile_with_fixup(
                 if tname in _SPECIAL_TYPEDEFS:
                     continue
                 cur = decls.get(tname, "")
-                if cur.startswith("typedef") and "struct" not in cur and "(" not in cur:
+                if (
+                    cur.startswith("typedef")
+                    and not cur.startswith("typedef struct")
+                    and "(" not in cur
+                ):
                     decls[tname] = f"typedef struct {{ long {member}; }} {tname};"
                     added = True
                 elif cur.startswith("typedef struct {") and f"long {member};" not in cur:

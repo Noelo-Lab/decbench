@@ -285,6 +285,10 @@ ADDRESS_CORRESPONDENCE_BACKENDS = frozenset(
 )
 
 
+#: Fallback producers whose ``var_<n>`` names are ordinals, not frame offsets.
+ORDINAL_NAME_BACKENDS = frozenset({"revng"})
+
+
 def uses_legacy_correspondence(decompiler_name: str | None) -> bool:
     """Whether a producer uses the caveated no-address fallback.
 
@@ -461,11 +465,8 @@ def _parse_variable_die(
         return None
 
     if "DW_AT_abstract_origin" in die.attributes:
-        try:
-            attr = die.attributes["DW_AT_abstract_origin"]
-            die = dwarfinfo.get_DIE_from_refaddr(attr.value + die.cu.cu_offset)
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            die = die.get_DIE_from_attribute("DW_AT_abstract_origin")
 
     name = ""
     if "DW_AT_name" in die.attributes:
@@ -475,7 +476,7 @@ def _parse_variable_die(
     size = 0
 
     with contextlib.suppress(Exception):
-        type_names, size = _parse_type_die(die, dwarfinfo)
+        type_names, size = _parse_type_die(die)
 
     if not type_names:
         return None
@@ -550,14 +551,12 @@ def _get_location(die: Any, dwarfinfo: Any) -> tuple[list[int], bool]:
     return offsets, has_location
 
 
-def _parse_type_die(die: Any, dwarfinfo: Any) -> tuple[list[str], int]:
+def _parse_type_die(die: Any) -> tuple[list[str], int]:
     """Recursively parse type DIEs to extract type name(s) and size."""
     if "DW_AT_type" not in die.attributes:
         return ["void"], 0
 
-    attr = die.attributes["DW_AT_type"]
-    type_offset = attr.value + die.cu.cu_offset
-    type_die = dwarfinfo.get_DIE_from_refaddr(type_offset)
+    type_die = die.get_DIE_from_attribute("DW_AT_type")
     tag = type_die.tag
 
     if tag == "DW_TAG_base_type":
@@ -572,7 +571,7 @@ def _parse_type_die(die: Any, dwarfinfo: Any) -> tuple[list[str], int]:
         names = []
         if "DW_AT_name" in type_die.attributes:
             names.append(type_die.attributes["DW_AT_name"].value.decode("utf-8", "replace"))
-        child_names, size = _parse_type_die(type_die, dwarfinfo)
+        child_names, size = _parse_type_die(type_die)
         names.extend(child_names)
         return names, size
 
@@ -583,7 +582,7 @@ def _parse_type_die(die: Any, dwarfinfo: Any) -> tuple[list[str], int]:
     ):
         # A reference is a pointer in the ABI and every decompiler renders it as
         # one; without this arm every reference-typed GT variable became "void".
-        child_names, _ = _parse_type_die(type_die, dwarfinfo)
+        child_names, _ = _parse_type_die(type_die)
         if not child_names:
             child_names = ["void"]
         ptr_names = [n + "*" for n in child_names]
@@ -593,14 +592,19 @@ def _parse_type_die(die: Any, dwarfinfo: Any) -> tuple[list[str], int]:
         return ptr_names, size
 
     elif tag == "DW_TAG_array_type":
-        child_names, elem_size = _parse_type_die(type_die, dwarfinfo)
+        child_names, elem_size = _parse_type_die(type_die)
         dims = _get_array_dims(type_die)
         length = dims[0] if dims and dims[0] else 1
         arr_names = [f"{n}[{length}]" for n in child_names]
         return child_names + arr_names, elem_size * length
 
-    elif tag in ("DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_restrict_type"):
-        return _parse_type_die(type_die, dwarfinfo)
+    elif tag in (
+        "DW_TAG_const_type",
+        "DW_TAG_volatile_type",
+        "DW_TAG_restrict_type",
+        "DW_TAG_atomic_type",
+    ):
+        return _parse_type_die(type_die)
 
     elif tag == "DW_TAG_structure_type":
         names = []
@@ -841,7 +845,7 @@ class TypeMatchMetric(Metric):
     display_name = "Type Correctness"
     description = "Accuracy of variable type recovery vs DWARF ground truth"
 
-    cache_version = "18"
+    cache_version = "20"
 
     weight = 1.0
     lower_is_better = False
@@ -895,7 +899,7 @@ class TypeMatchMetric(Metric):
                 backend
             ) or has_line_address_evidence(decompiled)
         if not address_provenance:
-            return self._legacy_value(decompiled, ground_truth_vars, calibration_shift)
+            return self._legacy_value(decompiled, ground_truth_vars, calibration_shift, backend)
 
         raw_variables = list(getattr(decompiled, "variables", []) or [])
         if not raw_variables and decompiled.decompiled_code:
@@ -1131,12 +1135,15 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         calibration_shift: int | None,
+        backend: str | None = None,
     ) -> MetricValue:
         """Score a producer with no address provenance through the legacy correspondence."""
 
         variables = list(getattr(decompiled, "variables", []) or [])
+        ordinal_names = str(backend or "").split("@", 1)[0] in ORDINAL_NAME_BACKENDS
         key_inputs = [
             "legacy_name",
+            ordinal_names,
             [
                 {
                     "name": variable.name,
@@ -1158,6 +1165,7 @@ class TypeMatchMetric(Metric):
                 decompiled,
                 ground_truth_vars,
                 calibration_shift,
+                ordinal_names,
             ),
         )
 
@@ -1166,6 +1174,7 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         calibration_shift: int | None,
+        ordinal_names: bool = False,
     ) -> MetricValue:
         """Legacy correspondence: ABI arguments, calibrated stack offsets, then exact name."""
 
@@ -1175,15 +1184,16 @@ class TypeMatchMetric(Metric):
             parsed = parse_c_variables(decompiled.decompiled_code, decompiled.name)
             decompiled = decompiled.model_copy(update={"variables": parsed})
 
-        decomp_stack_vars = sum(
-            1 for v in decompiled.variables if _legacy_effective_offset(v) is not None
-        )
+        if ordinal_names:
+            var_offsets = [v.stack_offset for v in decompiled.variables]
+        else:
+            var_offsets = [_legacy_effective_offset(v) for v in decompiled.variables]
 
         value = self._match_structured(
             decompiled,
             ground_truth_vars,
             gt_stack_vars,
-            decomp_stack_vars,
+            var_offsets,
             calibration_shift,
         )
 
@@ -1203,7 +1213,7 @@ class TypeMatchMetric(Metric):
         decompiled: FunctionDecompilation,
         ground_truth_vars: list[dict[str, Any]],
         gt_stack_vars: int,
-        decomp_stack_vars: int,
+        var_offsets: list[int | None],
         calibration_shift: int | None = None,
     ) -> MetricValue:
         """LEGACY correspondence: arg position, then stack offset, then exact name.
@@ -1216,8 +1226,8 @@ class TypeMatchMetric(Metric):
         gt_offsets: list[int] = []
         for gv in ground_truth_vars:
             gt_offsets.extend(gv.get("rbp_offset", []))
-        var_offsets: list[int | None] = [_legacy_effective_offset(v) for v in decompiled.variables]
         decomp_offsets = [o for o in var_offsets if o is not None]
+        decomp_stack_vars = len(decomp_offsets)
         gt_off_set = set(gt_offsets)
 
         def _aligned(kk: int | None) -> int:

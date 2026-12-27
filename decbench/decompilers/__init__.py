@@ -15,6 +15,9 @@ with contextlib.suppress(ImportError):
     from decbench.decompilers import dockerized  # noqa: F401
 
 with contextlib.suppress(ImportError):
+    from decbench.decompilers import revng  # noqa: F401
+
+with contextlib.suppress(ImportError):
     from decbench.decompilers import llm_dec  # noqa: F401
 
 __all__ = [

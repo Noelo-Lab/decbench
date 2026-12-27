@@ -65,6 +65,7 @@ _REEVAL_DEFAULTS = (
     "kuna",
     "r2dec",
     "dewolf",
+    "revng",
     "codex",
     "codex@gpt-6-astra",
     "claude-code",

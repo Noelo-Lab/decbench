@@ -474,8 +474,17 @@ class TestTypeMatchMetric:
             assert normalize_type(name) == {name}
         assert normalize_type("struct") == {"struct"}
 
-    def test_restrict_die_preserves_typedef_pointer_and_size(self) -> None:
+    @pytest.mark.parametrize(
+        ("form", "reference"),
+        [("DW_FORM_ref4", 4), ("DW_FORM_ref_addr", 104), ("DW_FORM_ref_sig8", 0xA1B2)],
+    )
+    def test_restrict_die_preserves_typedef_pointer_and_size(
+        self, form: str, reference: int
+    ) -> None:
+        from functools import partial
         from types import SimpleNamespace
+
+        from elftools.dwarf.die import DIE
 
         from decbench.metrics.type_match import _parse_type_die
 
@@ -493,12 +502,26 @@ class TestTypeMatchMetric:
             + index: SimpleNamespace(
                 tag=tag,
                 cu=cu,
-                attributes={key: SimpleNamespace(value=value) for key, value in attrs.items()},
+                attributes={
+                    key: SimpleNamespace(value=value, raw_value=value, form="DW_FORM_ref4")
+                    for key, value in attrs.items()
+                },
             )
             for index, (tag, attrs) in enumerate(rows)
         }
-        dwarf = SimpleNamespace(get_DIE_from_refaddr=dies.__getitem__)
-        assert _parse_type_die(dies[105], dwarf) == (["IntPointer", "int*"], 8)
+        dwarf = SimpleNamespace(
+            get_DIE_from_refaddr=dies.__getitem__,
+            get_DIE_by_sig8={0xA1B2: dies[104]}.__getitem__,
+        )
+        cu.dwarfinfo = dwarf
+        cu.get_DIE_from_refaddr = dies.__getitem__
+        for die in dies.values():
+            die.get_DIE_from_attribute = partial(DIE.get_DIE_from_attribute, die)
+        variable = dies[105]
+        variable.attributes["DW_AT_type"] = SimpleNamespace(
+            value=reference, raw_value=reference, form=form
+        )
+        assert _parse_type_die(variable) == (["IntPointer", "int*"], 8)
 
     def test_type_match_with_matching_types(self) -> None:
         from decbench.metrics.type_match import TypeMatchMetric
@@ -1187,6 +1210,38 @@ int main() {
         names = {v["name"] for v in extract_ground_truth_types(binary)["caller"]}
         assert "x" in names
         assert not names & {"value", "doubled"}
+
+    def test_restrict_and_atomic_qualifiers_keep_the_underlying_type(self, tmp_path) -> None:
+        """``restrict``/``_Atomic`` are qualifiers like ``const``, not a ``void`` type."""
+        import shutil
+        import subprocess
+
+        if shutil.which("gcc") is None:
+            pytest.skip("needs gcc")
+
+        from decbench.metrics.type_match import extract_ground_truth_types
+
+        src = tmp_path / "q.c"
+        src.write_text(
+            "int copy(char *restrict dst, const char *restrict src, _Atomic int *counter) {\n"
+            "    _Atomic long total = 0;\n"
+            "    while ((*dst++ = *src++)) total += 1;\n"
+            "    *counter += (int)total;\n"
+            "    return (int)total;\n"
+            "}\n"
+            'int main(void) { char b[4]; _Atomic int n = 0; return copy(b, "ab", &n); }\n'
+        )
+        binary = tmp_path / "q.bin"
+        subprocess.run(
+            ["gcc", "-g", "-O0", str(src), "-o", str(binary)], check=True, capture_output=True
+        )
+
+        by_name = {v["name"]: v for v in extract_ground_truth_types(binary)["copy"]}
+        assert "char*" in by_name["dst"]["type"]
+        assert "char*" in by_name["src"]["type"]
+        assert "int*" in by_name["counter"]["type"]
+        assert "long long" in by_name["total"]["type"]
+        assert all(v["type"] != ["void"] for v in by_name.values())
 
 
 class TestByteMatchMetric:

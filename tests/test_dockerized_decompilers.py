@@ -101,7 +101,7 @@ def test_r2_driver_requires_pdd(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_version_proxies_image_tag() -> None:
     assert RetDecDecompiler().get_version() == "latest"
     assert RekoDecompiler().get_version() == "latest"
-    assert R2DecDecompiler().get_version() == "6.2.0"
+    assert R2DecDecompiler().get_version() == "6.2.0-r2_6.2.6"
 
 
 _FAKE_C = """
@@ -332,6 +332,18 @@ def test_r2_make_function_names_from_code_and_relabels() -> None:
     assert fd2 is not None and fd2.name == "realname"
     assert "realname" in fd2.decompiled_code and "foo(" not in fd2.decompiled_code
     assert R2DecDecompiler._make_function("fcn.x", 0x1, "   ", None) is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "r2dec has crashed (info: /in/libselinux.so.1 @ 0x109ba).\n"
+        "Please report the bug at https://github.com/wargio/r2dec-js/issues",
+        "Error: no data available.\nPlease analyze the function/binary first.",
+    ],
+)
+def test_r2dec_error_text_is_not_a_function(message: str) -> None:
+    assert R2DecDecompiler._make_function("sym.foo", 0x1000, message, None) is None
 
 
 def test_r2_make_function_rebases_and_filters_thumb_provenance() -> None:

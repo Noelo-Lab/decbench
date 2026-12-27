@@ -364,7 +364,7 @@ class RawGlaurungDecompiler(Decompiler):
             )
 
         def _dump() -> None:
-            if progress_path is None:
+            if not common.progress_due(progress_path):
                 return
             common.dump_progress(
                 progress_path,

@@ -29,7 +29,12 @@ _LINE_MARKER = re.compile(r'^#\s+\d+\s+"([^"]*)"')
 _AGG_RETURN = re.compile(r"^([A-Za-z_][\w ]*?)\s*\[\d+\]\s+([A-Za-z_]\w*\s*\()", re.M)
 
 # ``@`` is not legal C and breaks Joern's parse for the whole function.
-_REG_ANNOTATION = re.compile(r"\s*@\s*[a-z]\w+\b")
+_REG_ANNOTATION = re.compile(r"\s*@\s*(?:[a-z]\w+\b|<[\w:.,]*>)|\b__spoils<[\w:.,]*>\s*")
+_STRUCT_VALUE = re.compile(r"(?<=[=(,])(\s*)((?:struct|union)\s+\w+)(?=\s*\{\s*\.)")
+_ANON_STRUCT_VALUE = re.compile(
+    r"^(\s*)([^\s=][^=\n]*?)(\s*=\s*)(?:struct|union)(?=\s*\{\s*\.)", re.M
+)
+_ARRAY_TYPE_DECL = re.compile(r"^([ \t]+\w[\w \t*]*?)[ \t]*((?:\[\d+\])+)[ \t]+(\w+)[ \t]*;", re.M)
 _PREPROCESSOR_CONTROL = re.compile(
     r"^\s*#\s*(?:define|undef|if|ifdef|ifndef|elif|else|endif)\b",
     re.M,
@@ -46,6 +51,7 @@ _FUNCTION_MARKER = re.compile(
 _COMPUTED_GOTO = re.compile(r"\bgoto\s*\*")
 # `while (<integer literal>)` / `while (true)` loop heads; the lookahead skips the tail of a do-while
 _CONST_WHILE = re.compile(r"\bwhile\s*\(\s*([-+]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)[uUlL]*|true)\s*\)(?!\s*;)")
+_BARE_LOOP_END = re.compile(r"\s*}")
 
 
 def _is_nonzero_literal(token: str) -> bool:
@@ -131,7 +137,9 @@ def canonicalize_infinite_loops(text: str) -> str:
     counts; ``while (0)`` is a dead loop and is kept. Applied to source and
     decompiled C alike, so both sides of GED see one spelling. ``do { } while (1);``
     is left alone: it has no ``for`` form, and the lookahead keeps its tail from
-    being rewritten. Comments and string/char literals are not touched.
+    being rewritten. Binja prints an empty loop as a bare head before the closing
+    brace; it gets an empty body, since Joern rejects a bare ``for (;;)``.
+    Comments and string/char literals are not touched.
     """
     code = _mask_c_noncode(text)
     pieces: list[str] = []
@@ -140,23 +148,36 @@ def canonicalize_infinite_loops(text: str) -> str:
         if not _is_nonzero_literal(match.group(1)):
             continue
         pieces.append(text[pos : match.start()])
-        pieces.append("for (;;)")
+        pieces.append("for (;;);" if _BARE_LOOP_END.match(code, match.end()) else "for (;;)")
         pos = match.end()
     pieces.append(text[pos:])
     return "".join(pieces)
+
+
+def parenthesize_struct_values(text: str) -> str:
+    """Turn Binary Ninja's struct values into C compound literals.
+
+    ``x = struct T { .a = 1 }`` becomes ``x = (struct T) { .a = 1 }``; a value whose
+    struct has no name takes the type of the variable it is assigned to.
+    """
+    text = _STRUCT_VALUE.sub(r"\1(\2)", text)
+    return _ANON_STRUCT_VALUE.sub(r"\1\2\3(__typeof__(\2))", text)
 
 
 def sanitize_decompiled_c(text: str) -> str:
     """Clean decompiler-specific C quirks that break Joern's parser.
 
     GED only cares about CFG *structure*, so these edits are purely to make the
-    body parseable — they never touch control flow. Five quirks:
+    body parseable — they never touch control flow. Seven quirks:
 
     * **Aggregate/array return type** (angr/ghidra): ``T [N] name(...)``
       is rewritten to ``T name(...)``. Anchored to the start of a line so a real
       in-body array declaration (``char buf[16];``) is never rewritten.
-    * **Register annotation** (binja): `` @ rax`` (and friends) is stripped — ``@``
-      is not valid C.
+    * **Array type on a local** (r2dec): ``char [2] s;`` becomes ``char s[2];``.
+    * **Register annotation** (binja, ida): `` @ rax``, ``@<eax>`` and ``__spoils<R1>``
+      are stripped — none of them is valid C.
+    * **Struct value** (binja): ``x = struct T { .a = 1 };`` becomes the compound
+      literal ``x = (struct T) { .a = 1 };`` — see :func:`parenthesize_struct_values`.
     * **128-bit types** (ida): ``__int128`` is widened to ``long long`` (the exact
       width is irrelevant to the CFG).
     * **Computed gotos** (any decompiler emitting GNU C): ``goto *EXPR;`` becomes
@@ -165,7 +186,9 @@ def sanitize_decompiled_c(text: str) -> str:
       cannot void the whole file's parse (see :func:`escape_literal_control_bytes`).
     """
     text = _AGG_RETURN.sub(r"\1 \2", text)
+    text = _ARRAY_TYPE_DECL.sub(r"\1 \3\2;", text)
     text = _REG_ANNOTATION.sub("", text)
+    text = parenthesize_struct_values(text)
     text = text.replace("unsigned __int128", "unsigned long long").replace("__int128", "long long")
     text = rewrite_computed_gotos(text)
     return escape_literal_control_bytes(text)

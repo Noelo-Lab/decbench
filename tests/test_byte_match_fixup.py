@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 
 import pytest
 
@@ -28,6 +29,23 @@ class TestSanitizeTokens:
         assert "__convention" not in sanitize_tokens('void f() __convention("regparm") {')
         out = sanitize_tokens("int __cdecl g(int a)")
         assert "__cdecl" not in out and "g(int a)" in out
+
+    def test_strips_ida_register_annotations(self) -> None:
+        code = 'char f@<R1>(int a1@<R0>) { g("x@<y>"); }'
+        assert sanitize_tokens(code) == 'char f(int a1) { g("x@<y>"); }'
+
+    def test_strips_binja_location_annotations(self) -> None:
+        out = sanitize_tokens('int64_t f(int a __location("rax")) __location("zmm0")')
+        assert "__location" not in out and "zmm0" not in out
+
+    def test_binja_struct_values_become_compound_literals(self) -> None:
+        out = sanitize_tokens("struct tm t = struct tm { .tm_year = 1 };")
+        assert out == "struct tm t = (struct tm) { .tm_year = 1 };"
+
+    def test_radare2_global_names_become_their_address(self) -> None:
+        assert sanitize_tokens("a = *(global.0x1f);") == "a = *(0x1f);"
+        assert sanitize_tokens("a = global.buf.0x1f;") == "a = 0x1f;"
+        assert sanitize_tokens('f("global.0x1f");') == 'f("global.0x1f");'
 
 
 class TestNormalizeOperands:
@@ -67,6 +85,42 @@ class TestNormalizeOperands:
 
 @needs_gcc
 class TestCompileWithFixup:
+    def test_undefined_type_named_struct_gets_its_members(self) -> None:
+        code = "long f(struct_4 *a0) { return a0->field_0x10 + a0->field_0x18; }"
+        assert compile_with_fixup(code, "f").compilable
+
+    @pytest.mark.parametrize(
+        ("ours", "plain"),
+        [
+            (
+                "long f(char *a) { if (a == nullptr) return 1; return *a; }",
+                "long f(char *a) { if (!a) return 1; return *a; }",
+            ),
+            (
+                "_Bool f(int a) { if (a > 3) return true; return false; }",
+                "_Bool f(int a) { if (a > 3) return 1; return 0; }",
+            ),
+            (
+                "unsigned long f(unsigned long a) { return __builtin_rotateright64(a, 3); }",
+                "unsigned long f(unsigned long a) { return (a >> 3) | (a << 61); }",
+            ),
+        ],
+    )
+    def test_c23_constants_and_rotates_are_not_stubbed(self, ours: str, plain: str) -> None:
+        text = []
+        for code in (ours, plain):
+            res = compile_with_fixup(code, "f")
+            assert res.compilable, res.error
+            dump = subprocess.run(
+                ["objdump", "-dr", "--no-show-raw-insn", str(res.obj_path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            text.append(dump.split("<f>:", 1)[1])
+            shutil.rmtree(res.obj_path.parent, ignore_errors=True)
+        assert text[0] == text[1]
+
     def test_plain_function_compiles(self) -> None:
         res = compile_with_fixup("int add(int a, int b) { return a + b; }", "add")
         assert res.compilable

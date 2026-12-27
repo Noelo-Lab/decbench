@@ -30,20 +30,14 @@ def _seed_progress(
     if progress_path is None or decompiler.name not in _NATIVE_PROVENANCE_PRODUCERS:
         return
 
-    via = "raw"
     extra: dict[str, object] = {
         "backend": decompiler.name,
-        "via": via,
+        "via": "raw",
         "partial": True,
     }
     if decompiler.name == "r2dec":
-        r2dec = cast(Any, decompiler)
-        via = str(r2dec._select_path())
-        if via not in {"docker", "native"}:
-            return
-        extra["via"] = via
-        if via == "docker":
-            extra["image"] = str(r2dec.image)
+        extra["via"] = "docker"
+        extra["image"] = str(cast(Any, decompiler).image)
 
     from decbench.decompilers.raw.common import dump_progress
 
