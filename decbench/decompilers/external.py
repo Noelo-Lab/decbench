@@ -108,6 +108,12 @@ EXTERNAL_DECOMPILERS: tuple[ExternalSpec, ...] = (
         url="https://simil.ar",
         version="5f5f7bfe7bf",
     ),
+    ExternalSpec(
+        id="centrifuge",
+        display_name="Centrifuge",
+        url="",
+        version="9918a35",
+    ),
 )
 
 

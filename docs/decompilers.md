@@ -55,7 +55,7 @@ Backends subclass the `Decompiler` ABC (`base.py`) and register via
 - **LLM / coding-agent** (`llm_dec.py`: `codex`, `claude-code`, `kimi-code`):
   Part II below.
 - **External / not runnable here** (`external.py`: `fission`, `ventris`,
-  `psalms`, `similarity`): ids we publish but can never execute — their numbers
+  `psalms`, `similarity`, `centrifuge`): ids we publish but can never execute — their numbers
   arrive as sample-set submissions (Part III) and there is no tool to drive. Each
   is one row in `EXTERNAL_DECOMPILERS`; the generated class has `runnable = False`,
   `is_available()` permanently False, and a `decompile_binary` that raises with a
@@ -644,8 +644,8 @@ drops the C output into the kit's `results/` folder, runs the bundled
 as a new **sample-set-only** decompiler column (like `codex`/`claude-code`),
 scored by GED / type_match / byte_match exactly like Ghidra or IDA, and it
 appears on the [leaderboard](https://decbench.com/). The published columns
-ingested this way are `manifold`, `glaurung`, `fission`, `ventris`, `psalms`, and
-`similarity`.
+ingested this way are `manifold`, `glaurung`, `fission`, `ventris`, `psalms`,
+`similarity`, and `centrifuge`.
 
 ```
 MAINTAINER                     CONTRIBUTOR                    MAINTAINER
@@ -770,7 +770,8 @@ ask for a resubmission when that fires. It resolves each entry back to the
 unstripped binary in the tree, splits the whole-binary C, relabels
 `sub_<addr>` → DWARF names (address-matched, Thumb/PE tolerant), **drops any
 function whose address is not on the manifest for that slice** (counted +
-warned), writes `decompiled/<id>_<stem>.c` (+ `.toml`) artifacts, merges the
+warned), counts an empty body that carries only the tool's own failure message
+as a failed function, writes `decompiled/<id>_<stem>.c` (+ `.toml`) artifacts, merges the
 checkpoints additively (`--force` to overwrite an existing id), and — with
 `--evaluate`, the default — computes ged/type_match/byte_match inline through
 the same evaluation path the benchmark uses. The column is marked

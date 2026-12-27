@@ -72,6 +72,7 @@ CANONICAL_DECOMPILERS = (
     "ventris",
     "psalms",
     "similarity",
+    "centrifuge",
     "reko",
     "retdec",
 )
