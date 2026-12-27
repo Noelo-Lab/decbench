@@ -29,7 +29,9 @@ _LINE_MARKER = re.compile(r'^#\s+\d+\s+"([^"]*)"')
 _AGG_RETURN = re.compile(r"^([A-Za-z_][\w ]*?)\s*\[\d+\]\s+([A-Za-z_]\w*\s*\()", re.M)
 
 # ``@`` is not legal C and breaks Joern's parse for the whole function.
-_REG_ANNOTATION = re.compile(r"\s*@\s*(?:[a-z]\w+\b|<[\w:.,]*>)|\b__spoils<[\w:.,]*>\s*")
+_REG_ANNOTATION = re.compile(
+    r"\s*@\s*(?:[a-z]\w+\b|<[\w:.,]*>|0x[0-9a-fA-F]+(?=\s*[,)]))|\b__spoils<[\w:.,]*>\s*"
+)
 _STRUCT_VALUE = re.compile(r"(?<=[=(,])(\s*)((?:struct|union)\s+\w+)(?=\s*\{\s*\.)")
 _ANON_STRUCT_VALUE = re.compile(
     r"^(\s*)([^\s=][^=\n]*?)(\s*=\s*)(?:struct|union)(?=\s*\{\s*\.)", re.M
@@ -174,8 +176,8 @@ def sanitize_decompiled_c(text: str) -> str:
       is rewritten to ``T name(...)``. Anchored to the start of a line so a real
       in-body array declaration (``char buf[16];``) is never rewritten.
     * **Array type on a local** (r2dec): ``char [2] s;`` becomes ``char s[2];``.
-    * **Register annotation** (binja, ida): `` @ rax``, ``@<eax>`` and ``__spoils<R1>``
-      are stripped — none of them is valid C.
+    * **Storage annotation** (binja, ida): `` @ rax``, `` @ 0x8``, ``@<eax>`` and
+      ``__spoils<R1>`` are stripped — none of them is valid C.
     * **Struct value** (binja): ``x = struct T { .a = 1 };`` becomes the compound
       literal ``x = (struct T) { .a = 1 };`` — see :func:`parenthesize_struct_values`.
     * **128-bit types** (ida): ``__int128`` is widened to ``long long`` (the exact
