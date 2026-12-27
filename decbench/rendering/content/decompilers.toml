@@ -57,6 +57,7 @@ display_name = "Binary Ninja"
 url = "https://binary.ninja"
 license = "closed-source"
 logo = true
+version_overrides = { "6.0.10905 Headless" = "6.0.10905" }
 
 [[decompiler]]
 id = "kuna"
