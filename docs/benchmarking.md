@@ -51,15 +51,22 @@ additions. (The former angr-variant backend that forced a non-default
 structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 
 - **angr** — pip.
-- **Ghidra 12.1 and 12.0** — `/home/mahaloz/bin/ghidra_12.{1,0}`, via
-  pyghidra; export `GHIDRA_INSTALL_DIR` for the unversioned default.
+- **Ghidra 12.2, 12.1 and 12.0** — `/home/mahaloz/bin/ghidra_12.{2,1,0}`, via
+  pyghidra; export `GHIDRA_INSTALL_DIR` for the unversioned default. 12.2 needs
+  JDK 25: export `JAVA_HOME=/home/mahaloz/.local/opt/jdk-25` too. 12.2 also misses
+  functions that are only reached indirectly in stripped ELFs
+  ([ghidra#9998](https://github.com/NationalSecurityAgency/ghidra/issues/9998)),
+  so it scores fewer functions than 12.1 did.
 - **IDA Pro 9.5 idalib** — at `/home/mahaloz/ctf/tools/idapro_9.5`; the license must be
   accepted once in the GUI before headless runs work.
-- **Binary Ninja 5.3** (core 5.3.9757) — install at
-  `/home/mahaloz/ctf/tools/binja/binaryninja`; added to the venv via a
-  `binaryninja.pth` in site-packages; needs a license at
-  `~/.binaryninja/license.dat` — a Commercial/Ultimate license is required
-  for headless use, and it must cover the installed version.
+- **Binary Ninja 6.0 Headless** (core 6.0.10905) — install at
+  `/home/mahaloz/ctf/tools/binja/binaryninja-headless`, with its own profile and
+  license in `~/.binaryninja-headless`. Its core needs a newer glibc than this
+  host has, so run the drivers with
+  `/home/mahaloz/.virtualenvs/decbench-binja6/bin/python`, a wrapper that starts
+  the `decbench` venv's Python under the loader shipped with that install. The
+  regular venvs still import the older 5.3 at `.../binja/binaryninja`, which
+  dewolf uses.
 - **r2dec** — the real radare2 `pdd` plugin through the version-matched
   `decbench/r2dec:6.2.0-r2_6.2.6` image (r2dec 6.2.0 on radare2 6.2.6). The
   backend is unavailable until it is built.
@@ -90,11 +97,11 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
   historical Claude Code results and add only validated missing-function
   retries. Kimi Code still needs its own login.
 
-### Five Ghidra versions (multi-version / historical benchmarking)
+### Six Ghidra versions (multi-version / historical benchmarking)
 
-`~/.config/decbench/decompilers.toml` configures `ghidra@12.1`, `ghidra@12.0`
-(in `/home/mahaloz/bin/ghidra_12.{1,0}`), plus the historical `ghidra@11.4`
-(11.4.3), `ghidra@11.0` (11.0.3), and `ghidra@10.4` (unzipped under
+`~/.config/decbench/decompilers.toml` configures `ghidra@12.2`,
+`ghidra@12.1`, `ghidra@12.0` (in `/home/mahaloz/bin/ghidra_12.{2,1,0}`), plus the
+historical `ghidra@11.4` (11.4.3), `ghidra@11.0` (11.0.3), and `ghidra@10.4` (unzipped under
 `/home/mahaloz/bin/ghidra_*_PUBLIC`). Run them as distinct specs
 (`-d ghidra@11.0 ...`).
 
@@ -105,7 +112,7 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 - Launch dispatch is version-aware (`raw/ghidra_raw.py`): pip `pyghidra`
   (>=12.0), the install's OWN bundled PyGhidra (11.2–11.x), or the predecessor
   `pyhidra` (<11.2). Each version's JDK comes from a per-version `java_home`
-  in the config (<=11.1 → JDK 17, >=11.2 → JDK 21).
+  in the config (<=11.1 → JDK 17, 11.2–12.1 → JDK 21, >=12.2 → JDK 25).
 - `scripts/ingest_history.py <versioned-run> <target-tree>` merges a versioned
   run into a tree's history points (stored in `function_results.json` —
   unshipped since the Historical view was removed 2026-07-22).
@@ -540,9 +547,14 @@ docker run --rm -v "$PWD":/workspace -w /workspace -e PYTHONPATH=/workspace \
   python3 scripts/compile_all.py results/full_run 8 <cps+malware stems...>
 # 4) one decompile+evaluate+report pass over everything (resumes per-project):
 DECBENCH_WORKERS=40 \
-  DECBENCH_DECOMPILERS=angr,ghidra,ida,binja,kuna,r2dec,dewolf \
-  GHIDRA_INSTALL_DIR=/home/mahaloz/bin/ghidra_12.1 \
+  DECBENCH_DECOMPILERS=angr,ghidra,ida,kuna,r2dec,dewolf \
+  GHIDRA_INSTALL_DIR=/home/mahaloz/bin/ghidra_12.2 \
+  JAVA_HOME=/home/mahaloz/.local/opt/jdk-25 \
   python scripts/run_benchmark.py results/full_run
+# 5) add Binary Ninja 6 with its own Python (see the backend list above):
+DECBENCH_WORKERS=20 DECBENCH_BINJA_WORKER_THREADS=4 DECBENCH_DECOMPILERS=binja \
+  /home/mahaloz/.virtualenvs/decbench-binja6/bin/python \
+  scripts/run_benchmark.py results/full_run
 ```
 
 Notes:
