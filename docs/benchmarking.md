@@ -73,6 +73,11 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 - **rev.ng** — a digest-pinned nightly, `decbench/revng:20261210-79e6304`,
   built by `decbench decompiler-build revng`. It is single-threaded and lifts a
   whole binary at once: expect minutes for a few hundred functions.
+- **Zword 0.2.7** — the release binary at
+  `/home/mahaloz/.local/opt/zword-0.2.7/zword`; export `ZWORD_BIN` with that path. Its
+  store syncs every write to disk, so concurrent runs mostly wait for the disk and
+  report inflated times: export `TMPDIR` to a folder in `/dev/shm`. The output is
+  the same either way.
 - **dewolf** — fkie-cad/dewolf, a Binary-Ninja research decompiler run OUT OF
   PROCESS in its own py3.10 venv at `/home/mahaloz/.virtualenvs/dewolf` with
   the repo at `/home/mahaloz/ctf/tools/dewolf`; see `raw/dewolf_raw.py` +
@@ -416,7 +421,7 @@ cgroup memory kill is recorded separately from a timeout and partial
 per-function checkpoints are still recovered.
 
 The shared function-analysis budget is **600 seconds** where a backend exposes a
-per-function watchdog: Ghidra, Kuna, Glaurung, and the coding-agent backends.
+per-function watchdog: Ghidra, Kuna, Glaurung, Zword, and the coding-agent backends.
 angr, IDA, Binary Ninja, dewolf, and whole-binary tools have no safely killable
 per-function API, so their 3600-second outer binary scope remains the hard bound.
 `DECBENCH_KUNA_MAX_FN_SECONDS`, `DECBENCH_GLAURUNG_TIMEOUT_MS`, and
@@ -522,7 +527,7 @@ Other driver facts:
 
 A **full run = EVERY project AND EVERY supported decompiler**: all of
 `projects/{sailr,cps,malware}/*.toml` decompiled by all backends available on
-this machine — angr, ghidra, ida, binja, kuna, r2dec, and dewolf (plus available
+this machine — angr, ghidra, ida, binja, kuna, r2dec, dewolf, revng, and zword (plus available
 sample-set-only backends on their frozen slice). If a new project or decompiler is
 added, "full run" includes it too; scope down only for a deliberate partial
 pass. (sailr x86 + cps ARM + malware ARM/PE.)
@@ -547,7 +552,7 @@ docker run --rm -v "$PWD":/workspace -w /workspace -e PYTHONPATH=/workspace \
   python3 scripts/compile_all.py results/full_run 8 <cps+malware stems...>
 # 4) one decompile+evaluate+report pass over everything (resumes per-project):
 DECBENCH_WORKERS=40 \
-  DECBENCH_DECOMPILERS=angr,ghidra,ida,kuna,r2dec,dewolf \
+  DECBENCH_DECOMPILERS=angr,ghidra,ida,kuna,r2dec,dewolf,revng,zword \
   GHIDRA_INSTALL_DIR=/home/mahaloz/bin/ghidra_12.2 \
   JAVA_HOME=/home/mahaloz/.local/opt/jdk-25 \
   python scripts/run_benchmark.py results/full_run

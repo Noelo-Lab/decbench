@@ -24,6 +24,7 @@ from decbench.decompilers.raw import (
     ida_raw,  # noqa: F401
     kuna_raw,  # noqa: F401
     manifold_raw,  # noqa: F401
+    zword_raw,  # noqa: F401
 )
 
 __all__ = [
@@ -35,4 +36,5 @@ __all__ = [
     "dewolf_raw",
     "manifold_raw",
     "glaurung_raw",
+    "zword_raw",
 ]

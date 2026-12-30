@@ -23,6 +23,13 @@ Backends subclass the `Decompiler` ABC (`base.py`) and register via
   CRT/PLT/thunk skip sets, `narrow_to_source` function filter, atomic
   `dump_progress` checkpoint, line-mapping helpers). This is the path
   benchmark runs use now.
+- **Native Zword** (`raw/zword_raw.py`: `zword`): one `zword sweep-export` per
+  binary, found through `ZWORD_BIN` or `$PATH`. Zword finds the functions itself:
+  the backend never passes the target addresses or uses `--assume-entry`, which
+  would hand it the function starts the other tools have to discover. Line
+  addresses come from the instruction list Zword saves for each printed token,
+  and stack offsets from its frame variable names (`local_<hex>` and similar,
+  relative to the stack pointer at entry).
 - **Whole-binary** (`raw/manifold_raw.py`: `manifold`): a tool with no
   per-function entry point — one call per binary emits one C translation unit,
   which the backend splits into per-function definitions. It runs manifold
@@ -72,9 +79,9 @@ Key conventions (all families):
   `0x400000`, Ghidra `0x100000`, IDA `0x0`) for PIE binaries.
 - Functions outside `.text` (PLT/thunks) and CRT helpers are skipped.
 - `FunctionDecompilation.variables` (`VariableInfo`) carries stack vars/args
-  for the type metric. For the seven full-dataset producers supported by native
-  variable matching (`angr`, `binja`, `dewolf`, `ghidra`, `ida`, `kuna`, and
-  `r2dec`), each variable also carries pseudocode `line_numbers` and/or validated
+  for the type metric. For the eight full-dataset producers supported by native
+  variable matching (`angr`, `binja`, `dewolf`, `ghidra`, `ida`, `kuna`,
+  `r2dec`, and `zword`), each variable also carries pseudocode `line_numbers` and/or validated
   ELF-file-space instruction `addresses`; `line_mappings` joins pseudocode lines
   to native addresses.
   `VariableInfo.arg_index` must be the **ABI position**, not the order the tool
@@ -202,12 +209,12 @@ A backend that only fills `decompiled_code` + correct `address` already scores
 on GED and byte_match. It also remains evaluable on type_match through the
 caveated legacy fallback (signature → ABI-positioned arguments and locals,
 then stack/name matching), but it does not join the native-evidence comparison
-used by the seven full-dataset backends.
+used by the eight full-dataset backends.
 
 ### Native variable-occurrence contract
 
 The address-based Type matcher is intentionally enabled only for `angr`,
-`binja`, `dewolf`, `ghidra`, `ida`, `kuna`, and `r2dec`. These backends must
+`binja`, `dewolf`, `ghidra`, `ida`, `kuna`, `r2dec`, and `zword`. These backends must
 populate each variable's instruction occurrences either directly in
 `VariableInfo.addresses` or through precise `VariableInfo.line_numbers` and
 `LineMapping.addresses` entries.
@@ -860,7 +867,7 @@ submission zip out of git too (`private/` is ignored for exactly this).
   signature as ABI-positioned arguments plus locals, then the legacy matcher
   uses stack/name evidence. Submissions carry no native occurrence mapping, so
   the site marks their Type percentage rather than treating it as like-for-like
-  with the seven address-supported full-dataset backends.
+  with the eight address-supported full-dataset backends.
 - **Sample-set only.** The column renders only on the `sample-set` preset;
   on every other preset its near-zero coverage would be misleading (that is
   exactly what `sample_set_only` gates).

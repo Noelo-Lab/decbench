@@ -555,7 +555,7 @@ percentage client-side keeps the JSON small and lossless.
 distance for that metric.
 
 `metric_evidence` is measurement provenance, not another score. For Type
-Correctness, `native` means the seven supported full-dataset backends used the
+Correctness, `native` means the eight supported full-dataset backends used the
 address-based correspondence; `agent_reported` means a text-only producer
 provided a line-to-address map for the address path; `fallback_only` means a
 producer without such evidence was kept evaluable through the older name-based

@@ -138,7 +138,7 @@ the default random seed 25/83 and a third 51/57 — versus 108/0 with sorted
 lists). Any new list in that payload must be sorted too.
 
 The full-dataset backends `angr`, `binja`, `dewolf`, `ghidra`, `ida`, `kuna`,
-and `r2dec` use one type-blind, three-stage correspondence against
+`r2dec`, and `zword` use one type-blind, three-stage correspondence against
 `FunctionDecompilation.variables`:
 
 1. **Arguments by ABI position** — DWARF formal-parameter order ↔
@@ -157,7 +157,7 @@ with a reported line map, inferred variables parsed from plain C retain
 identifier occurrence lines, but cannot invent instruction addresses. Without
 that map they participate only through an ABI argument or stack anchor.
 
-For a producer outside that positive seven-backend allowlist, the address path
+For a producer outside that positive eight-backend allowlist, the address path
 is used per function when a C-line-to-instruction map is reported. The metric
 records `variable_match_evidence = "agent_reported"` for that path. Otherwise
 the function remains evaluable through the older, explicitly caveated fallback:

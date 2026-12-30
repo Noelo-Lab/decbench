@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from decbench.decompilers.base import Decompiler, DecompilerConfig
 
 _NATIVE_PROVENANCE_PRODUCERS = frozenset(
-    {"angr", "binja", "dewolf", "ghidra", "ida", "kuna", "r2dec"}
+    {"angr", "binja", "dewolf", "ghidra", "ida", "kuna", "r2dec", "zword"}
 )
 
 
