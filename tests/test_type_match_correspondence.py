@@ -446,7 +446,7 @@ def test_unknown_backend_remains_evaluable_through_caveated_fallback(
     assert value.metadata["matched_by_offset"] == 1
 
 
-def test_only_top_seven_backends_use_address_correspondence() -> None:
+def test_only_native_evidence_backends_use_address_correspondence() -> None:
     assert {
         "angr",
         "binja",
@@ -455,6 +455,7 @@ def test_only_top_seven_backends_use_address_correspondence() -> None:
         "ida",
         "kuna",
         "r2dec",
+        "zword",
     } == ADDRESS_CORRESPONDENCE_BACKENDS
     for backend in ADDRESS_CORRESPONDENCE_BACKENDS:
         assert uses_legacy_correspondence(backend) is False

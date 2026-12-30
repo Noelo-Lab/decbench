@@ -91,6 +91,13 @@ logo = true
 version_overrides = { "20261210-79e6304" = "2026-12-10" }
 
 [[decompiler]]
+id = "zword"
+display_name = "Zword"
+url = "https://github.com/sai2fast/zword"
+license = "open-source"
+logo = true
+
+[[decompiler]]
 id = "manifold"
 display_name = "Manifold"
 url = "https://github.com/changliu98/manifold"
