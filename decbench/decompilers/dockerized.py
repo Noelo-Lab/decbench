@@ -1,7 +1,7 @@
 """Container-backed decompiler plugins.
 
 Images are never built implicitly. Reko and RetDec split whole-program C;
-r2dec consumes address-keyed records from its pinned image.
+r2dec and dq consume address-keyed records from their pinned images.
 """
 
 from __future__ import annotations
@@ -527,7 +527,6 @@ _C_KEYWORDS = frozenset({"if", "while", "for", "switch", "return", "do", "else",
 # Tolerates both common r2 pseudo-name spellings.
 _R2_DEF_RE = re.compile(r"\b([A-Za-z_][\w.]*)\s*\([^;{}]*?\)\s*\{")
 _R2_DRIVER_SCHEMA_VERSION = 1
-_R2_DRIVER_CONTAINER_PATH = "/opt/r2dec-decompile.py"
 
 
 def _r2_int(value: Any, default: int | None = None) -> int | None:
@@ -624,9 +623,11 @@ def _func_ident_in_code(code: str) -> str | None:
     return None
 
 
-@register_decompiler("r2dec")
-class R2DecDecompiler(DockerizedDecompiler):
-    """radare2's r2dec decompiler (address-keyed, stripped-binary ready).
+class Radare2Decompiler(DockerizedDecompiler):
+    """Base for radare2 decompiler plugins (address-keyed, stripped-binary ready).
+
+    Subclasses set :attr:`command` (the plugin's r2 command) and :attr:`driver`
+    (the in-container script under ``docker/``).
 
     Function discovery comes from radare2's OWN analysis (``aaa`` + ``aflj``),
     not the ELF symbol table, so it works on fully STRIPPED ELF/PE and on ARM
@@ -641,10 +642,8 @@ class R2DecDecompiler(DockerizedDecompiler):
     tolerant) or a set of **strs** (legacy name matching).
     """
 
-    name = "r2dec"
-    display_name = "r2dec"
-    image = "decbench/r2dec:6.2.0-r2_6.2.6"
-    dockerfile = "r2dec.Dockerfile"
+    command: str = ""
+    driver: str = ""
 
     def decompile_binary(
         self,
@@ -654,7 +653,7 @@ class R2DecDecompiler(DockerizedDecompiler):
         function_names: set[int] | set[str] | None = None,
         progress_path: Path | None = None,
     ) -> DecompilationResult:
-        """Decompile a binary through the real r2dec ``pdd`` command."""
+        """Decompile a binary through the plugin's own radare2 command."""
         return self._decompile_docker(
             binary_path, functions, output_dir, function_names, progress_path
         )
@@ -692,7 +691,7 @@ class R2DecDecompiler(DockerizedDecompiler):
             ]
             if kept:
                 _l.debug(
-                    "r2dec: narrowed %d/%d functions to source set for %s",
+                    "radare2: narrowed %d/%d functions to source set for %s",
                     len(kept),
                     len(discovered),
                     binary_name,
@@ -728,7 +727,9 @@ class R2DecDecompiler(DockerizedDecompiler):
         rewriting ``fd.name`` in BOTH the code and the function key to the DWARF
         name — which only works if ``fd.name`` is the identifier actually used in
         the code. So we adopt the code's own identifier (or, on the legacy name
-        path, rewrite the code to the requested ``label``).
+        path, rewrite the code to the requested ``label``). A driver whose code
+        may define helpers too names the function in ``identifier``, and one that
+        reports no ``variables`` may give ``stack_offsets`` for those in the code.
 
         Returns ``None`` when there is no function body: r2dec prints its crash and
         "no data available" messages in place of the code.
@@ -759,7 +760,7 @@ class R2DecDecompiler(DockerizedDecompiler):
                 return None
             return normalized - baddr + elf_base
 
-        code_ident = _func_ident_in_code(code)
+        code_ident = provenance.get("identifier") or _func_ident_in_code(code)
         final = label or code_ident or r2_flag
         if code_ident and code_ident != final:
             code = re.sub(r"\b" + re.escape(code_ident) + r"\b", final, code)
@@ -815,8 +816,11 @@ class R2DecDecompiler(DockerizedDecompiler):
                     addresses=addresses,
                 )
             )
-        if not variables and line_mappings:
+        if not variables and (line_mappings or provenance.get("stack_offsets")):
             variables = _r2_inferred_variables(code, final, line_mappings)
+            stack_offsets = provenance.get("stack_offsets") or {}
+            for variable in variables:
+                variable.stack_offset = _r2_int(stack_offsets.get(variable.name))
         output_address = file_addr & ~1 if is_thumb else file_addr
         return FunctionDecompilation(
             name=final,
@@ -884,33 +888,35 @@ class R2DecDecompiler(DockerizedDecompiler):
                     args=[f"/in/{binary_path.name}", "/work/out.json", targets_arg],
                     binary_path=binary_path,
                     work_dir=work_dir,
-                    readonly_mounts=[
-                        (_DOCKER_DIR / "r2dec-decompile.py", _R2_DRIVER_CONTAINER_PATH)
-                    ],
+                    readonly_mounts=[(_DOCKER_DIR / self.driver, f"/opt/{self.driver}")],
                 )
                 out_json = work_dir / "out.json"
                 if out_json.is_file():
                     payload = json.loads(out_json.read_text() or "{}")
                     if not isinstance(payload, dict):
-                        raise RuntimeError("r2dec container returned a legacy driver payload")
+                        raise RuntimeError(
+                            f"{self.name} container returned a legacy driver payload"
+                        )
                     schema_version = payload.get("schema_version")
                     if (
                         type(schema_version) is not int
                         or schema_version != _R2_DRIVER_SCHEMA_VERSION
                     ):
                         raise RuntimeError(
-                            "r2dec container driver schema mismatch: "
+                            f"{self.name} container driver schema mismatch: "
                             f"expected {_R2_DRIVER_SCHEMA_VERSION}, got {schema_version}"
                         )
                     raw_entries = payload.get("functions")
                     if not isinstance(raw_entries, list) or not all(
                         isinstance(entry, dict) for entry in raw_entries
                     ):
-                        raise RuntimeError("r2dec container returned malformed function records")
-                    driver_command = payload.get("command")
-                    if driver_command != "pdd":
                         raise RuntimeError(
-                            f"r2dec container returned invalid command: {driver_command}"
+                            f"{self.name} container returned malformed function records"
+                        )
+                    driver_command = payload.get("command")
+                    if driver_command != self.command:
+                        raise RuntimeError(
+                            f"{self.name} container returned invalid command: {driver_command}"
                         )
                     entries = raw_entries
                 else:
@@ -969,7 +975,7 @@ class R2DecDecompiler(DockerizedDecompiler):
 
         extra: dict[str, Any] = {
             "via": "docker",
-            "command": "pdd",
+            "command": self.command,
             "image": self.image,
         }
         if error:
@@ -993,11 +999,41 @@ class R2DecDecompiler(DockerizedDecompiler):
         return result
 
 
+@register_decompiler("r2dec")
+class R2DecDecompiler(Radare2Decompiler):
+    """r2dec, radare2's ``pdd`` plugin."""
+
+    name = "r2dec"
+    display_name = "r2dec"
+    image = "decbench/r2dec:6.2.0-r2_6.2.6"
+    dockerfile = "r2dec.Dockerfile"
+    command = "pdd"
+    driver = "r2dec-decompile.py"
+
+
+@register_decompiler("dq")
+class DqDecompiler(Radare2Decompiler):
+    """dq, radare2's ``pdq`` plugin.
+
+    dq declares and types its variables in the C it prints, so they are read
+    from there rather than from radare2's own variable analysis.
+    """
+
+    name = "dq"
+    display_name = "dq"
+    image = "decbench/dq:0.1.0-d3259b3-r2_7e24b61"
+    dockerfile = "dq.Dockerfile"
+    command = "pdq"
+    driver = "dq-decompile.py"
+
+
 __all__ = [
     "DockerizedDecompiler",
     "RetDecDecompiler",
     "RekoDecompiler",
+    "Radare2Decompiler",
     "R2DecDecompiler",
+    "DqDecompiler",
     "elf_function_symbols",
     "split_c_functions",
 ]

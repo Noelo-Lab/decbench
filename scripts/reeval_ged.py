@@ -64,6 +64,7 @@ CANONICAL_DECOMPILERS = (
     "dewolf",
     "revng",
     "zword",
+    "dq",
     "codex",
     "codex@gpt-6-astra",
     "claude-code",

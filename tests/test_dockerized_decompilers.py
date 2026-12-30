@@ -20,8 +20,8 @@ import pytest
 
 from decbench.decompilers.dockerized import (
     _DOCKER_DIR,
-    _R2_DRIVER_CONTAINER_PATH,
     DockerizedDecompiler,
+    DqDecompiler,
     R2DecDecompiler,
     RekoDecompiler,
     RetDecDecompiler,
@@ -42,16 +42,21 @@ _GZIP = next((p for p in _GZIP_CANDIDATES if p.is_file()), _GZIP_CANDIDATES[0])
 
 
 def test_backends_register() -> None:
-    """Importing the module registers reko/retdec/r2dec."""
+    """Importing the module registers reko/retdec/r2dec/dq."""
     import decbench.decompilers.dockerized  # noqa: F401
 
     registered = set(DecompilerRegistry.list_registered())
-    assert {"reko", "retdec", "r2dec"} <= registered
+    assert {"reko", "retdec", "r2dec", "dq"} <= registered
 
 
 @pytest.mark.parametrize(
     "spec,cls",
-    [("reko", RekoDecompiler), ("retdec", RetDecDecompiler), ("r2dec", R2DecDecompiler)],
+    [
+        ("reko", RekoDecompiler),
+        ("retdec", RetDecDecompiler),
+        ("r2dec", R2DecDecompiler),
+        ("dq", DqDecompiler),
+    ],
 )
 def test_registry_get_returns_correct_class(spec: str, cls: type) -> None:
     import decbench.decompilers.dockerized  # noqa: F401
@@ -77,8 +82,11 @@ def test_is_available_false_when_no_docker(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.parametrize("image_present", [True, False])
-def test_r2dec_requires_pinned_image(monkeypatch: pytest.MonkeyPatch, image_present: bool) -> None:
-    dec = R2DecDecompiler()
+@pytest.mark.parametrize("cls", [R2DecDecompiler, DqDecompiler])
+def test_radare2_requires_pinned_image(
+    monkeypatch: pytest.MonkeyPatch, image_present: bool, cls: type
+) -> None:
+    dec = cls()
     monkeypatch.setattr(dec, "_image_present", lambda _image: image_present)
     assert dec.is_available() is image_present
 
@@ -507,7 +515,7 @@ def test_r2_docker_payload_populates_native_provenance(
         assert kwargs["args"] == ["/in/bin", "/work/out.json", "/work/targets.json"]
         assert json.loads((work_dir / "targets.json").read_text()) == [0x1000]
         assert kwargs["readonly_mounts"] == [
-            (_DOCKER_DIR / "r2dec-decompile.py", _R2_DRIVER_CONTAINER_PATH)
+            (_DOCKER_DIR / "r2dec-decompile.py", "/opt/r2dec-decompile.py")
         ]
         payload = {
             "schema_version": 1,

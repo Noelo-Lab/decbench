@@ -432,6 +432,7 @@ def test_decompile_worker_receives_resolved_binary_timeout(
         ("kuna", "raw"),
         ("zword", "raw"),
         ("r2dec", "docker"),
+        ("dq", "docker"),
         ("glaurung", None),
     ],
 )

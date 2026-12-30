@@ -98,6 +98,14 @@ license = "open-source"
 logo = true
 
 [[decompiler]]
+id = "dq"
+display_name = "dq"
+url = "https://github.com/radareorg/dq"
+license = "open-source"
+logo = true
+version_overrides = { "0.1.0-d3259b3-r2_7e24b61" = "0.1.0 (d3259b3, r2 7e24b61)" }
+
+[[decompiler]]
 id = "manifold"
 display_name = "Manifold"
 url = "https://github.com/changliu98/manifold"

@@ -66,7 +66,7 @@ def list_metrics() -> None:
 @click.command("decompiler-build")
 @click.argument("name")
 def decompiler_build(name: str) -> None:
-    """Build the Docker image for a decompiler (reko/retdec/r2dec/revng/manifold)."""
+    """Build the Docker image for a decompiler (reko/retdec/r2dec/dq/revng/manifold)."""
     from rich.console import Console
 
     import decbench.decompilers  # noqa: F401  (register backends)
@@ -79,5 +79,6 @@ def decompiler_build(name: str) -> None:
         console.print(f"[red]{name} is not a dockerized decompiler[/red]")
         return
     console.print(f"Building image for [bold]{name}[/bold]...")
-    builder()
+    if builder():
+        raise click.ClickException(f"Failed to build the Docker image for {name}")
     console.print("Done.")

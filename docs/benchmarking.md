@@ -36,7 +36,7 @@ finalization path below remain separate from this in-process coordinator.
   `source /home/mahaloz/.virtualenvs/decbench/bin/activate`. (The package
   itself supports >=3.10 per pyproject.toml; only the dewolf sidecar venv
   still runs 3.10.)
-- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec/rev.ng images
+- Docker works here (no sudo needed); used for the RetDec/Reko/r2dec/dq/rev.ng images
   and the `decbench-compile` cross-compile image.
 - `pygraphviz` builds against the system `libgraphviz-dev` (installed).
 - The canonical `angr`/`ghidra`/`ida`/`binja` backends drive each tool's native
@@ -70,6 +70,11 @@ structurer was fully retired 2026-07-23; see CHANGELOG.md.)
 - **r2dec** — the real radare2 `pdd` plugin through the version-matched
   `decbench/r2dec:6.2.0-r2_6.2.6` image (r2dec 6.2.0 on radare2 6.2.6). The
   backend is unavailable until it is built.
+- **dq** — radare2's `pdq` plugin, built by `decbench decompiler-build dq` as
+  `decbench/dq:0.1.0-d3259b3-r2_7e24b61`. The [pinned dq revision](https://github.com/radareorg/dq/blob/d3259b3ca70f8b04bd97c4a5a4705b1cf2c8a8a8/doc/build.md)
+  requires radare2 6.2.7 or later. Compare complete toolchains and record both
+  revisions. Function discovery can differ from r2dec on radare2 6.2.6 before
+  either plugin runs.
 - **rev.ng** — a digest-pinned nightly, `decbench/revng:20261210-79e6304`,
   built by `decbench decompiler-build revng`. It is single-threaded and lifts a
   whole binary at once: expect minutes for a few hundred functions.
@@ -527,8 +532,8 @@ Other driver facts:
 
 A **full run = EVERY project AND EVERY supported decompiler**: all of
 `projects/{sailr,cps,malware}/*.toml` decompiled by all backends available on
-this machine — angr, ghidra, ida, binja, kuna, r2dec, dewolf, revng, and zword (plus available
-sample-set-only backends on their frozen slice). If a new project or decompiler is
+this machine — angr, ghidra, ida, binja, kuna, r2dec, dewolf, revng, zword, and
+dq (plus available sample-set-only backends on their frozen slice). If a new project or decompiler is
 added, "full run" includes it too; scope down only for a deliberate partial
 pass. (sailr x86 + cps ARM + malware ARM/PE.)
 
@@ -552,7 +557,7 @@ docker run --rm -v "$PWD":/workspace -w /workspace -e PYTHONPATH=/workspace \
   python3 scripts/compile_all.py results/full_run 8 <cps+malware stems...>
 # 4) one decompile+evaluate+report pass over everything (resumes per-project):
 DECBENCH_WORKERS=40 \
-  DECBENCH_DECOMPILERS=angr,ghidra,ida,kuna,r2dec,dewolf,revng,zword \
+  DECBENCH_DECOMPILERS=angr,ghidra,ida,kuna,r2dec,dewolf,revng,zword,dq \
   GHIDRA_INSTALL_DIR=/home/mahaloz/bin/ghidra_12.2 \
   JAVA_HOME=/home/mahaloz/.local/opt/jdk-25 \
   python scripts/run_benchmark.py results/full_run
