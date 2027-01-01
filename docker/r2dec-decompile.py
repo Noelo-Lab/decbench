@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""In-container r2dec driver: decompile (filtered) functions to a JSON file.
+"""In-container r2dec driver: decompile (filtered) functions to a JSON Lines file.
 
 Invoked by ``docker/r2dec.Dockerfile``'s ENTRYPOINT as:
 
-    python3 r2dec-decompile.py /in/<binary> /work/out.json [/work/targets.json]
+    python3 r2dec-decompile.py /in/<binary> /work/out.jsonl [/work/targets.json]
 
 It runs radare2 analysis and decompiles each discovered function with the r2dec
 ``pdd`` command. The driver fails if the plugin is unavailable.
@@ -14,8 +14,10 @@ matches (Thumb-bit tolerant) are decompiled. radare2 loads the binary at its own
 ``baddr`` (== the ELF's min PT_LOAD vaddr / PE ImageBase), so a function's r2
 address already equals the ELF-file-space address the host filters by.
 
-Output is a versioned JSON object whose ``functions`` list contains the function
-identity and C plus optional raw r2-space line mappings and variable metadata.
+Output is a header line with the schema version and command, then one line per
+function, written as soon as it is decompiled so a killed run keeps the finished
+ones. A record holds the function identity and C plus optional raw r2-space line
+mappings and variable metadata.
 The host validates and rebases all addresses with
 ``addr - baddr + elf_min_vaddr``; each entry is already one function.
 """
@@ -29,7 +31,7 @@ from typing import Any
 import r2pipe
 
 _R2_FLAGS = ["-2", "-e", "bin.relocs.apply=true", "-e", "scr.color=0"]
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 _ENTRY_NAMES = frozenset({"entry0", "entry1", "entry.init0", "entry.fini0", "entry.preinit0"})
 
@@ -231,10 +233,10 @@ def _decompile(r: r2pipe.open, addr: int, architecture: str) -> dict[str, object
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: r2dec-decompile.py <binary> [out.json] [targets.json]", file=sys.stderr)
+        print("usage: r2dec-decompile.py <binary> [out.jsonl] [targets.json]", file=sys.stderr)
         return 2
     binary = sys.argv[1]
-    out_path = sys.argv[2] if len(sys.argv) > 2 else "/work/out.json"
+    out_path = sys.argv[2] if len(sys.argv) > 2 else "/work/out.jsonl"
 
     targets: set[int] | None = None
     if len(sys.argv) > 3 and sys.argv[3] not in ("", "NONE"):
@@ -251,29 +253,27 @@ def main() -> int:
     baddr = int((info.get("bin") or {}).get("baddr") or 0)
     architecture = str((info.get("bin") or {}).get("arch") or "").lower()
 
-    funcs = r.cmdj("aflj") or []
-    out: list[dict[str, object]] = []
-    for fn in funcs:
-        name = fn.get("name") or ""
-        addr = fn.get("addr")
-        if addr is None:
-            addr = fn.get("offset")
-        if not name or addr is None:
-            continue
-        if _is_import(name) or name in _ENTRY_NAMES:
-            continue
-        addr = int(addr)
-        if targets is not None and not _addr_matches(addr, targets):
-            continue
-        record = _decompile(r, addr, architecture)
-        if record is None:
-            continue
-        out.append({"addr": addr, "baddr": baddr, "name": name, **record})
+    with open(out_path, "w", buffering=1) as out:
+        print(json.dumps({"schema_version": _SCHEMA_VERSION, "command": "pdd"}), file=out)
+        for fn in r.cmdj("aflj") or []:
+            name = fn.get("name") or ""
+            addr = fn.get("addr")
+            if addr is None:
+                addr = fn.get("offset")
+            if not name or addr is None or _is_import(name):
+                continue
+            addr = int(addr)
+            if targets is None:
+                if name in _ENTRY_NAMES:
+                    continue
+            elif not _addr_matches(addr, targets):
+                continue
+            record = _decompile(r, addr, architecture)
+            if record is None:
+                continue
+            print(json.dumps({"addr": addr, "baddr": baddr, "name": name, **record}), file=out)
 
     r.quit()
-
-    with open(out_path, "w") as f:
-        json.dump({"schema_version": _SCHEMA_VERSION, "command": "pdd", "functions": out}, f)
     return 0
 
 

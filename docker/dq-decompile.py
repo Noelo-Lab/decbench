@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""In-container dq driver: decompile (filtered) functions to a JSON file.
+"""In-container dq driver: decompile (filtered) functions to a JSON Lines file.
 
 Invoked by ``docker/dq.Dockerfile``'s ENTRYPOINT as:
 
-    python3 dq-decompile.py /in/<binary> /work/out.json [/work/targets.json]
+    python3 dq-decompile.py /in/<binary> /work/out.jsonl [/work/targets.json]
 
 It runs radare2 analysis and decompiles each discovered function with the dq
 ``pdqj`` command. The driver fails if the plugin is unavailable.
@@ -29,7 +29,7 @@ from typing import Any
 import r2pipe
 
 _R2_FLAGS = ["-2", "-e", "bin.relocs.apply=true", "-e", "scr.color=0"]
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 _DEFINITION_RE = re.compile(
     r"^[A-Za-z_][^;{\n]*?\b(?!__attribute__\b)([A-Za-z_]\w*)\s*\([^;{\n]*\)\s*\{", re.MULTILINE
@@ -103,7 +103,7 @@ def _decompile(r: r2pipe.open, function: dict[str, Any], is_arm: bool) -> dict[s
 
 def main() -> int:
     if len(sys.argv) < 3:
-        print("usage: dq-decompile.py <binary> <out.json> [targets.json]", file=sys.stderr)
+        print("usage: dq-decompile.py <binary> <out.jsonl> [targets.json]", file=sys.stderr)
         return 2
     binary, out_path = sys.argv[1:3]
 
@@ -115,23 +115,22 @@ def main() -> int:
     r = r2pipe.open(binary, flags=_R2_FLAGS)
     try:
         _require_pdq(r)
-        r.cmd("aaa")
-        info = (r.cmdj("ij") or {}).get("bin") or {}
-        baddr = info.get("baddr") or 0
-        is_arm = info.get("arch") == "arm" and info.get("bits") != 64
+        with open(out_path, "w", buffering=1) as out:
+            print(json.dumps({"schema_version": _SCHEMA_VERSION, "command": "pdq"}), file=out)
+            r.cmd("aaa")
+            info = (r.cmdj("ij") or {}).get("bin") or {}
+            baddr = info.get("baddr") or 0
+            is_arm = info.get("arch") == "arm" and info.get("bits") != 64
 
-        out: list[dict[str, Any]] = []
-        for function in r.cmdj("aflj") or []:
-            addr = function["addr"]
-            if targets and not _addr_matches(addr, targets, is_arm):
-                continue
-            record = _decompile(r, function, is_arm) or {"code": ""}
-            out.append({"addr": addr, "baddr": baddr, "name": function["name"], **record})
+            for function in r.cmdj("aflj") or []:
+                addr = function["addr"]
+                if targets and not _addr_matches(addr, targets, is_arm):
+                    continue
+                record = _decompile(r, function, is_arm) or {"code": ""}
+                entry = {"addr": addr, "baddr": baddr, "name": function["name"], **record}
+                print(json.dumps(entry), file=out)
     finally:
         r.quit()
-
-    with open(out_path, "w") as f:
-        json.dump({"schema_version": _SCHEMA_VERSION, "command": "pdq", "functions": out}, f)
     return 0
 
 

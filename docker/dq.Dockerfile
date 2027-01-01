@@ -48,9 +48,9 @@ RUN plugdir="$(r2 -H R2_LIBR_PLUGINS)" \
 
 COPY dq-decompile.py /opt/dq-decompile.py
 RUN echo 'int main(int argc, char **argv) { return argc + 1; }' | gcc -x c - -o /tmp/example \
-    && python3 /opt/dq-decompile.py /tmp/example /tmp/out.json \
-    && python3 -c 'import json; assert any(f.get("identifier") == "main" for f in json.load(open("/tmp/out.json"))["functions"])' \
-    && rm /tmp/example /tmp/out.json
+    && python3 /opt/dq-decompile.py /tmp/example /tmp/out.jsonl \
+    && python3 -c 'import json; assert any(f.get("identifier") == "main" for f in map(json.loads, open("/tmp/out.jsonl")))' \
+    && rm /tmp/example /tmp/out.jsonl
 
 WORKDIR /work
 

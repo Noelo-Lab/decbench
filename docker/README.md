@@ -82,10 +82,11 @@ r2dec 6.2.0 against radare2 6.2.6 and verifies `pdd` during the
 build; the runtime driver also fails if `pdd` is unavailable.
 
 The in-container driver `r2dec-decompile.py` is invoked as
-`/in/<bin> /work/out.json [/work/targets.json]`. `targets.json` (optional) is a
+`/in/<bin> /work/out.jsonl [/work/targets.json]`. `targets.json` (optional) is a
 JSON list of ELF-file-space addresses to restrict to (matched Thumb-bit
-tolerant); `out.json` is a versioned object whose `functions` field contains
-one address-keyed record per function.
+tolerant); `out.jsonl` starts with a schema header line, followed by one
+address-keyed record per function. Each record is written as soon as its function
+is done, so a container that times out or crashes keeps the finished ones.
 
 ### dq
 
