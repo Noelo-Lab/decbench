@@ -47,9 +47,10 @@ Backends subclass the `Decompiler` ABC (`base.py`) and register via
   `glaurung` results came from an external sample-set submission (Part III) at
   `git-fb4ee6b`, flagged `external_submission` in its metadata; the new
   sample-set pass uses this runnable backend.
-- **Dockerized** (`dockerized.py`: `reko`/`retdec`/`r2dec`): Reko and RetDec
-  split container-produced C into functions. r2dec uses `pdd` through its
-  versioned image and returns address-keyed functions. Build images with
+- **Dockerized** (`dockerized.py`: `reko`/`retdec`/`r2dec`/`dq`): Reko and RetDec
+  split container-produced C into functions. The radare2 plugins r2dec (`pdd`)
+  and dq (`pdq`) share `Radare2Decompiler`. Each has a versioned image and an
+  in-container driver that returns address-keyed functions. Build images with
   `decbench decompiler-build <name>`; Dockerfiles live in `docker/`.
 - **Containerized rev.ng** (`revng.py`: `revng`): runs a digest-pinned rev.ng
   nightly over the whole binary. rev.ng aborts its process when a pass asserts,
@@ -79,8 +80,8 @@ Key conventions (all families):
   `0x400000`, Ghidra `0x100000`, IDA `0x0`) for PIE binaries.
 - Functions outside `.text` (PLT/thunks) and CRT helpers are skipped.
 - `FunctionDecompilation.variables` (`VariableInfo`) carries stack vars/args
-  for the type metric. For the eight full-dataset producers supported by native
-  variable matching (`angr`, `binja`, `dewolf`, `ghidra`, `ida`, `kuna`,
+  for the type metric. For the nine producers supported by native
+  variable matching (`angr`, `binja`, `dewolf`, `dq`, `ghidra`, `ida`, `kuna`,
   `r2dec`, and `zword`), each variable also carries pseudocode `line_numbers` and/or validated
   ELF-file-space instruction `addresses`; `line_mappings` joins pseudocode lines
   to native addresses.
@@ -209,12 +210,12 @@ A backend that only fills `decompiled_code` + correct `address` already scores
 on GED and byte_match. It also remains evaluable on type_match through the
 caveated legacy fallback (signature → ABI-positioned arguments and locals,
 then stack/name matching), but it does not join the native-evidence comparison
-used by the eight full-dataset backends.
+used by the nine native-evidence backends.
 
 ### Native variable-occurrence contract
 
 The address-based Type matcher is intentionally enabled only for `angr`,
-`binja`, `dewolf`, `ghidra`, `ida`, `kuna`, `r2dec`, and `zword`. These backends must
+`binja`, `dewolf`, `dq`, `ghidra`, `ida`, `kuna`, `r2dec`, and `zword`. These backends must
 populate each variable's instruction occurrences either directly in
 `VariableInfo.addresses` or through precise `VariableInfo.line_numbers` and
 `LineMapping.addresses` entries.
@@ -867,7 +868,7 @@ submission zip out of git too (`private/` is ignored for exactly this).
   signature as ABI-positioned arguments plus locals, then the legacy matcher
   uses stack/name evidence. Submissions carry no native occurrence mapping, so
   the site marks their Type percentage rather than treating it as like-for-like
-  with the eight address-supported full-dataset backends.
+  with the nine address-supported backends.
 - **Sample-set only.** The column renders only on the `sample-set` preset;
   on every other preset its near-zero coverage would be misleading (that is
   exactly what `sample_set_only` gates).

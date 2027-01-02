@@ -281,7 +281,7 @@ def _legacy_effective_offset(var: Any) -> int | None:
 
 
 ADDRESS_CORRESPONDENCE_BACKENDS = frozenset(
-    {"angr", "binja", "dewolf", "ghidra", "ida", "kuna", "r2dec", "zword"}
+    {"angr", "binja", "dewolf", "dq", "ghidra", "ida", "kuna", "r2dec", "zword"}
 )
 
 

@@ -72,6 +72,7 @@ _REEVAL_DEFAULTS = (
     "dewolf",
     "revng",
     "zword",
+    "dq",
     "codex",
     "codex@gpt-6-astra",
     "claude-code",

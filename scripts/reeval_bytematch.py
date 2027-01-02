@@ -23,7 +23,18 @@ from pathlib import Path
 
 from decbench.utils.results_tree import OPT_LEVELS, resolve_binary, split_functions
 
-DECOMPILERS = ("angr", "ghidra", "ida", "binja", "kuna", "r2dec", "dewolf", "revng", "zword")
+DECOMPILERS = (
+    "angr",
+    "ghidra",
+    "ida",
+    "binja",
+    "kuna",
+    "r2dec",
+    "dewolf",
+    "revng",
+    "zword",
+    "dq",
+)
 if os.environ.get("DECBENCH_REEVAL_DECOMPILERS"):
     DECOMPILERS = tuple(
         d.strip() for d in os.environ["DECBENCH_REEVAL_DECOMPILERS"].split(",") if d.strip()

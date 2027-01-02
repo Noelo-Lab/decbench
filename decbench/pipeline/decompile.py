@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from decbench.decompilers.base import Decompiler, DecompilerConfig
 
 _NATIVE_PROVENANCE_PRODUCERS = frozenset(
-    {"angr", "binja", "dewolf", "ghidra", "ida", "kuna", "r2dec", "zword"}
+    {"angr", "binja", "dewolf", "dq", "ghidra", "ida", "kuna", "r2dec", "zword"}
 )
 
 
@@ -35,7 +35,7 @@ def _seed_progress(
         "via": "raw",
         "partial": True,
     }
-    if decompiler.name == "r2dec":
+    if decompiler.name in {"dq", "r2dec"}:
         extra["via"] = "docker"
         extra["image"] = str(cast(Any, decompiler).image)
 

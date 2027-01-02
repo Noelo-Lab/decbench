@@ -1,7 +1,7 @@
 """Container-backed decompiler plugins.
 
 Images are never built implicitly. Reko and RetDec split whole-program C;
-r2dec consumes address-keyed records from its pinned image.
+r2dec and dq consume address-keyed records from their pinned images.
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -526,8 +529,7 @@ _C_KEYWORDS = frozenset({"if", "while", "for", "switch", "return", "do", "else",
 
 # Tolerates both common r2 pseudo-name spellings.
 _R2_DEF_RE = re.compile(r"\b([A-Za-z_][\w.]*)\s*\([^;{}]*?\)\s*\{")
-_R2_DRIVER_SCHEMA_VERSION = 1
-_R2_DRIVER_CONTAINER_PATH = "/opt/r2dec-decompile.py"
+_R2_DRIVER_SCHEMA_VERSION = 2
 
 
 def _r2_int(value: Any, default: int | None = None) -> int | None:
@@ -624,9 +626,11 @@ def _func_ident_in_code(code: str) -> str | None:
     return None
 
 
-@register_decompiler("r2dec")
-class R2DecDecompiler(DockerizedDecompiler):
-    """radare2's r2dec decompiler (address-keyed, stripped-binary ready).
+class Radare2Decompiler(DockerizedDecompiler):
+    """Base for radare2 decompiler plugins (address-keyed, stripped-binary ready).
+
+    Subclasses set :attr:`command` (the plugin's r2 command) and :attr:`driver`
+    (the in-container script under ``docker/``).
 
     Function discovery comes from radare2's OWN analysis (``aaa`` + ``aflj``),
     not the ELF symbol table, so it works on fully STRIPPED ELF/PE and on ARM
@@ -638,13 +642,12 @@ class R2DecDecompiler(DockerizedDecompiler):
 
     The ``function_names`` filter accepts a set of **ints** (ELF-file-space
     addresses — the benchmark driver's DWARF ``low_pc`` set, matched Thumb-bit
-    tolerant) or a set of **strs** (legacy name matching).
+    tolerant) or a set of **strs** (legacy name matching). Functions requested as
+    ``functions=[(name, address)]`` are keyed by the requested name.
     """
 
-    name = "r2dec"
-    display_name = "r2dec"
-    image = "decbench/r2dec:6.2.0-r2_6.2.6"
-    dockerfile = "r2dec.Dockerfile"
+    command: str = ""
+    driver: str = ""
 
     def decompile_binary(
         self,
@@ -654,7 +657,7 @@ class R2DecDecompiler(DockerizedDecompiler):
         function_names: set[int] | set[str] | None = None,
         progress_path: Path | None = None,
     ) -> DecompilationResult:
-        """Decompile a binary through the real r2dec ``pdd`` command."""
+        """Decompile a binary through the plugin's own radare2 command."""
         return self._decompile_docker(
             binary_path, functions, output_dir, function_names, progress_path
         )
@@ -692,7 +695,7 @@ class R2DecDecompiler(DockerizedDecompiler):
             ]
             if kept:
                 _l.debug(
-                    "r2dec: narrowed %d/%d functions to source set for %s",
+                    "radare2: narrowed %d/%d functions to source set for %s",
                     len(kept),
                     len(discovered),
                     binary_name,
@@ -728,7 +731,9 @@ class R2DecDecompiler(DockerizedDecompiler):
         rewriting ``fd.name`` in BOTH the code and the function key to the DWARF
         name — which only works if ``fd.name`` is the identifier actually used in
         the code. So we adopt the code's own identifier (or, on the legacy name
-        path, rewrite the code to the requested ``label``).
+        path, rewrite the code to the requested ``label``). A driver whose code
+        may define helpers too names the function in ``identifier``, and one that
+        reports no ``variables`` may give ``stack_offsets`` for those in the code.
 
         Returns ``None`` when there is no function body: r2dec prints its crash and
         "no data available" messages in place of the code.
@@ -759,7 +764,7 @@ class R2DecDecompiler(DockerizedDecompiler):
                 return None
             return normalized - baddr + elf_base
 
-        code_ident = _func_ident_in_code(code)
+        code_ident = provenance.get("identifier") or _func_ident_in_code(code)
         final = label or code_ident or r2_flag
         if code_ident and code_ident != final:
             code = re.sub(r"\b" + re.escape(code_ident) + r"\b", final, code)
@@ -815,8 +820,11 @@ class R2DecDecompiler(DockerizedDecompiler):
                     addresses=addresses,
                 )
             )
-        if not variables and line_mappings:
+        if not variables and (line_mappings or provenance.get("stack_offsets")):
             variables = _r2_inferred_variables(code, final, line_mappings)
+            stack_offsets = provenance.get("stack_offsets") or {}
+            for variable in variables:
+                variable.stack_offset = _r2_int(stack_offsets.get(variable.name))
         output_address = file_addr & ~1 if is_thumb else file_addr
         return FunctionDecompilation(
             name=final,
@@ -842,6 +850,70 @@ class R2DecDecompiler(DockerizedDecompiler):
         with contextlib.suppress(Exception):
             result.to_toml(output_dir / f"{self.name}_{binary_path.stem}.toml")
 
+    def _read_records(self, path: Path) -> list[dict[str, Any]]:
+        """The function records a driver has written so far.
+
+        The first line is a header that identifies the driver. A last line without
+        a newline is still being written, or was cut off by a kill, and is ignored.
+        """
+        lines = path.read_text().split("\n")[:-1]
+        if not lines:
+            return []
+        try:
+            header, *records = [json.loads(line) for line in lines]
+        except ValueError as e:
+            raise RuntimeError(f"{self.name} container returned malformed JSON: {e}") from e
+        if not isinstance(header, dict):
+            raise RuntimeError(f"{self.name} container returned a legacy driver payload")
+        schema_version = header.get("schema_version")
+        if type(schema_version) is not int or schema_version != _R2_DRIVER_SCHEMA_VERSION:
+            raise RuntimeError(
+                f"{self.name} container driver schema mismatch: "
+                f"expected {_R2_DRIVER_SCHEMA_VERSION}, got {schema_version}"
+            )
+        if header.get("command") != self.command:
+            raise RuntimeError(
+                f"{self.name} container returned invalid command: {header.get('command')}"
+            )
+        if not all(isinstance(record, dict) for record in records):
+            raise RuntimeError(f"{self.name} container returned malformed function records")
+        return records
+
+    @contextlib.contextmanager
+    def _checkpoints(
+        self,
+        records_path: Path,
+        progress_path: Path | None,
+        build_result: Callable[[list[dict[str, Any]]], DecompilationResult],
+    ) -> Iterator[None]:
+        """Checkpoint the driver's finished records while the body waits for it."""
+        if progress_path is None:
+            yield
+            return
+        finished = threading.Event()
+
+        def watch() -> None:
+            seen = 0
+            while not finished.wait(raw_common.PROGRESS_MIN_INTERVAL_SECONDS):
+                try:
+                    size = records_path.stat().st_size if records_path.is_file() else 0
+                    if size == seen or not raw_common.progress_due(progress_path):
+                        continue
+                    records = self._read_records(records_path)
+                    if records:
+                        raw_common.dump_progress(progress_path, build_result(records))
+                    seen = size
+                except Exception as e:  # noqa: BLE001 - checkpoints are best-effort
+                    _l.debug("%s checkpoint failed: %s", self.name, e)
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            finished.set()
+            watcher.join()
+
     def _decompile_docker(
         self,
         binary_path: Path,
@@ -850,74 +922,49 @@ class R2DecDecompiler(DockerizedDecompiler):
         function_names: set[int] | set[str] | None,
         progress_path: Path | None,
     ) -> DecompilationResult:
+        """Run the driver and build the result from the records it wrote.
+
+        Records finished before a timeout or crash are kept.
+        """
         if not self._image_present(self.image):
             raise RuntimeError(
                 f"Decompiler '{self.name}' docker image '{self.image}' missing — "
                 f"run `decbench decompiler-build {self.name}`"
             )
-        start = time.time()
-        elf_base = raw_common.elf_min_vaddr(binary_path)
-        text_range = raw_common.elf_text_ranges(binary_path)
+        addr_targets = _addr_targets_of(function_names) | {int(a) for _n, a in functions or []}
+        build_result = partial(
+            self._build_record_result,
+            binary_path=binary_path,
+            functions=functions,
+            function_names=function_names,
+            output_dir=output_dir,
+            elf_base=raw_common.elf_min_vaddr(binary_path),
+            text_range=raw_common.elf_text_ranges(binary_path),
+            start=time.time(),
+        )
 
-        addr_targets: list[int] | None = None
-        ints: set[int] = set()
-        if function_names:
-            ints |= {
-                int(x) for x in function_names if isinstance(x, int) and not isinstance(x, bool)
-            }
-        if functions:
-            ints |= {int(a) for (_n, a) in functions}
-        if ints:
-            addr_targets = sorted(ints)
-
-        entries: list[dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
         error: str | None = None
         timed_out = False
         with tempfile.TemporaryDirectory(prefix=f"decbench_{self.name}_") as td:
             work_dir = Path(td)
+            records_path = work_dir / "out.jsonl"
             targets_arg = "NONE"
-            if addr_targets is not None:
-                (work_dir / "targets.json").write_text(json.dumps(addr_targets))
+            if addr_targets:
+                (work_dir / "targets.json").write_text(json.dumps(sorted(addr_targets)))
                 targets_arg = "/work/targets.json"
             try:
-                proc = self._run_docker(
-                    args=[f"/in/{binary_path.name}", "/work/out.json", targets_arg],
-                    binary_path=binary_path,
-                    work_dir=work_dir,
-                    readonly_mounts=[
-                        (_DOCKER_DIR / "r2dec-decompile.py", _R2_DRIVER_CONTAINER_PATH)
-                    ],
-                )
-                out_json = work_dir / "out.json"
-                if out_json.is_file():
-                    payload = json.loads(out_json.read_text() or "{}")
-                    if not isinstance(payload, dict):
-                        raise RuntimeError("r2dec container returned a legacy driver payload")
-                    schema_version = payload.get("schema_version")
-                    if (
-                        type(schema_version) is not int
-                        or schema_version != _R2_DRIVER_SCHEMA_VERSION
-                    ):
-                        raise RuntimeError(
-                            "r2dec container driver schema mismatch: "
-                            f"expected {_R2_DRIVER_SCHEMA_VERSION}, got {schema_version}"
-                        )
-                    raw_entries = payload.get("functions")
-                    if not isinstance(raw_entries, list) or not all(
-                        isinstance(entry, dict) for entry in raw_entries
-                    ):
-                        raise RuntimeError("r2dec container returned malformed function records")
-                    driver_command = payload.get("command")
-                    if driver_command != "pdd":
-                        raise RuntimeError(
-                            f"r2dec container returned invalid command: {driver_command}"
-                        )
-                    entries = raw_entries
-                else:
-                    error = (
-                        f"container produced no out.json (rc={proc.returncode}): "
-                        f"{(proc.stderr or '')[-400:]}"
+                with self._checkpoints(
+                    records_path, progress_path, partial(build_result, extra={"partial": True})
+                ):
+                    proc = self._run_docker(
+                        args=[f"/in/{binary_path.name}", f"/work/{records_path.name}", targets_arg],
+                        binary_path=binary_path,
+                        work_dir=work_dir,
+                        readonly_mounts=[(_DOCKER_DIR / self.driver, f"/opt/{self.driver}")],
                     )
+                if proc.returncode != 0 or not records_path.is_file():
+                    error = f"container failed (rc={proc.returncode}): {(proc.stderr or '')[-400:]}"
             except subprocess.TimeoutExpired:
                 timed_out = True
                 error = f"timeout after {self.container_timeout}s"
@@ -925,22 +972,56 @@ class R2DecDecompiler(DockerizedDecompiler):
             except Exception as e:  # noqa: BLE001
                 error = str(e)
                 _l.error("%s docker failed on %s: %s", self.name, binary_path, e)
+            if records_path.is_file():
+                try:
+                    records = self._read_records(records_path)
+                except RuntimeError as e:
+                    error = error or str(e)
+                    _l.error("%s docker failed on %s: %s", self.name, binary_path, e)
 
-        by_addr: dict[int, tuple[str, dict[str, Any]]] = {}
+        result = build_result(
+            records, timed_out=timed_out, extra={"error": error} if error else None
+        )
+        raw_common.dump_progress(progress_path, result)
+        self._write_artifacts(result, output_dir, binary_path)
+        return result
+
+    def _build_record_result(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        binary_path: Path,
+        functions: list[tuple[str, int]] | None,
+        function_names: set[int] | set[str] | None,
+        output_dir: Path | None,
+        elf_base: int,
+        text_range: raw_common.TextRanges,
+        start: float,
+        timed_out: bool = False,
+        extra: dict[str, Any] | None = None,
+    ) -> DecompilationResult:
+        """Filter, name and rebase driver records into a result.
+
+        An explicitly requested address is kept whatever radare2 calls it: firmware
+        reset handlers, for one, are flagged ``entry0``.
+        """
+        requested = {int(address): name for name, address in functions or []}
+        filter_addrs = _addr_targets_of(function_names) | set(requested)
+        by_addr: dict[int, dict[str, Any]] = {}
         discovered: list[tuple[str, int, int]] = []
-        filter_addrs = _addr_targets_of(function_names)
-        for entry in entries:
+        for entry in records:
             raw = entry.get("addr")
             if raw is None:
                 continue
-            b = int(entry.get("baddr") or 0)
-            file_addr = int(raw) - b + elf_base
+            file_addr = int(raw) - int(entry.get("baddr") or 0) + elf_base
             nm = entry.get("name") or ""
-            if _r2_is_import(nm) or nm in _R2_ENTRY_NAMES:
+            if _r2_is_import(nm):
+                continue
+            if nm in _R2_ENTRY_NAMES and not raw_common._addr_matches(file_addr, filter_addrs):
                 continue
             if _skip_r2_function(_r2_bare_name(nm), file_addr, text_range, filter_addrs):
                 continue
-            by_addr[file_addr] = (nm, entry)
+            by_addr[file_addr] = entry
             discovered.append((nm, file_addr, int(raw)))
         discovered.sort(key=lambda t: t[1])
         targets = self._narrow(discovered, function_names, binary_path.name)
@@ -948,33 +1029,27 @@ class R2DecDecompiler(DockerizedDecompiler):
         decompiled: dict[str, FunctionDecompilation] = {}
         failed: list[str] = []
         for label, file_addr, raw, r2_flag in targets:
-            _nm, entry = by_addr.get(file_addr, (r2_flag, {}))
-            entry_baddr = _r2_int(entry.get("baddr"), 0) or 0
+            entry = by_addr[file_addr]
+            label = label or requested.get(file_addr) or requested.get(file_addr ^ 1)
             fd = self._make_function(
                 r2_flag,
                 file_addr,
                 str(entry.get("code") or ""),
                 label,
                 entry,
-                r2_addr=_r2_int(entry.get("addr"), raw),
-                baddr=entry_baddr,
+                r2_addr=raw,
+                baddr=_r2_int(entry.get("baddr"), 0) or 0,
                 elf_base=elf_base,
             )
             if fd is None:
                 failed.append(label or f"sub_{file_addr:x}")
             else:
-                decompiled[fd.name] = fd
-        if not entries and not decompiled:
-            failed = failed or ["all"]
+                key = fd.name if fd.name not in decompiled else f"{fd.name}@{file_addr:#x}"
+                decompiled[key] = fd
+        if not records:
+            failed = ["all"]
 
-        extra: dict[str, Any] = {
-            "via": "docker",
-            "command": "pdd",
-            "image": self.image,
-        }
-        if error:
-            extra["error"] = error
-        result = DecompilationResult(
+        return DecompilationResult(
             binary_path=binary_path,
             binary_name=binary_path.stem,
             decompiler=DecompilerMetadata(
@@ -983,21 +1058,53 @@ class R2DecDecompiler(DockerizedDecompiler):
                 total_time_seconds=time.time() - start,
                 timeout_occurred=timed_out,
                 failed_functions=failed,
-                extra=extra,
+                extra={
+                    "via": "docker",
+                    "command": self.command,
+                    "image": self.image,
+                    **(extra or {}),
+                },
             ),
             functions=decompiled,
             output_dir=output_dir,
         )
-        raw_common.dump_progress(progress_path, result)
-        self._write_artifacts(result, output_dir, binary_path)
-        return result
+
+
+@register_decompiler("r2dec")
+class R2DecDecompiler(Radare2Decompiler):
+    """r2dec, radare2's ``pdd`` plugin."""
+
+    name = "r2dec"
+    display_name = "r2dec"
+    image = "decbench/r2dec:6.2.0-r2_6.2.6"
+    dockerfile = "r2dec.Dockerfile"
+    command = "pdd"
+    driver = "r2dec-decompile.py"
+
+
+@register_decompiler("dq")
+class DqDecompiler(Radare2Decompiler):
+    """dq, radare2's ``pdq`` plugin.
+
+    dq declares and types its variables in the C it prints, so they are read
+    from there rather than from radare2's own variable analysis.
+    """
+
+    name = "dq"
+    display_name = "dq"
+    image = "decbench/dq:0.1.0-d3259b3-r2_7e24b61"
+    dockerfile = "dq.Dockerfile"
+    command = "pdq"
+    driver = "dq-decompile.py"
 
 
 __all__ = [
     "DockerizedDecompiler",
     "RetDecDecompiler",
     "RekoDecompiler",
+    "Radare2Decompiler",
     "R2DecDecompiler",
+    "DqDecompiler",
     "elf_function_symbols",
     "split_c_functions",
 ]

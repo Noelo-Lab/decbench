@@ -1,6 +1,6 @@
 # DecBench docker images
 
-This directory is decbench's single Docker home. Five images package
+This directory is decbench's single Docker home. Six images package
 **external-CLI** decompiler backends:
 
 | backend  | spec id  | image tag                | Dockerfile           | native?              |
@@ -8,6 +8,7 @@ This directory is decbench's single Docker home. Five images package
 | RetDec   | `retdec` | `decbench/retdec:latest` | `retdec.Dockerfile`  | no (Docker only)     |
 | Reko     | `reko`   | `decbench/reko:latest`   | `reko.Dockerfile`    | no (Docker only)     |
 | r2dec    | `r2dec`  | `decbench/r2dec:6.2.0-r2_6.2.6` | `r2dec.Dockerfile` | no (Docker only) |
+| dq       | `dq`     | `decbench/dq:0.1.0-d3259b3-r2_7e24b61` | `dq.Dockerfile` | no (Docker only) |
 | rev.ng   | `revng`  | `decbench/revng:20261210-79e6304` | `revng.Dockerfile` | no (Docker only) |
 | Glaurung | `glaurung` | `decbench/glaurung:latest` | `glaurung.Dockerfile` | **yes** |
 
@@ -17,12 +18,12 @@ CLIs, so decbench runs them in a container. **RetDec and Reko** emit whole-
 program C that decbench splits into per-function snippets; function **names and
 addresses** come from the binary's ELF symbol table (pyelftools), so addresses
 are in ELF file space and match DWARF — the same convention as the raw
-backends. **r2dec** is different: its container driver returns address-keyed
+backends. **r2dec** and **dq** are different: their container drivers return address-keyed
 per-function JSON straight from radare2's **own** analysis (`aaa` + `aflj`), so
-it needs no symbol table and works on fully stripped binaries.
+they need no symbol table and work on fully stripped binaries.
 
-RetDec and Reko do not expose stack variables or line mappings. r2dec returns
-address-keyed variable and line evidence from radare2.
+RetDec and Reko do not expose stack variables or line mappings. r2dec and dq
+return address-keyed variable and line evidence.
 
 ## Building an image
 
@@ -39,6 +40,7 @@ Build explicitly with the CLI (which calls `DockerizedDecompiler.build_image()`)
 decbench decompiler-build retdec
 decbench decompiler-build reko
 decbench decompiler-build r2dec
+decbench decompiler-build dq
 decbench decompiler-build revng
 decbench decompiler-build glaurung
 ```
@@ -47,6 +49,10 @@ decbench decompiler-build glaurung
 (build context = this `docker/` directory, since the helper scripts live here)
 and returns the `docker build` exit code. Each Dockerfile's header shows its
 own equivalent `docker build` command.
+
+The Python wheel omits this directory, so build from an editable checkout. Keep
+the checkout available at runtime too: the r2dec, dq and rev.ng drivers are
+mounted read-only from it.
 
 ## How each backend is invoked
 
@@ -76,10 +82,22 @@ r2dec 6.2.0 against radare2 6.2.6 and verifies `pdd` during the
 build; the runtime driver also fails if `pdd` is unavailable.
 
 The in-container driver `r2dec-decompile.py` is invoked as
-`/in/<bin> /work/out.json [/work/targets.json]`. `targets.json` (optional) is a
+`/in/<bin> /work/out.jsonl [/work/targets.json]`. `targets.json` (optional) is a
 JSON list of ELF-file-space addresses to restrict to (matched Thumb-bit
-tolerant); `out.json` is a versioned object whose `functions` field contains
-one address-keyed record per function.
+tolerant); `out.jsonl` starts with a schema header line, followed by one
+address-keyed record per function. Each record is written as soon as its function
+is done, so a container that times out or crashes keeps the finished ones.
+
+### dq
+
+The build fetches pinned dq and radare2 commits, bundles dq with esbuild in
+a Node stage, then builds radare2 in Ubuntu and decompiles a small C program
+to verify the plugin.
+
+`dq-decompile.py` takes the same arguments as the r2dec driver and writes the same
+schema, except that each record carries `stack_offsets` and `identifier` instead
+of `variables`: dq declares its variables in the C, and may print helper
+definitions before the function itself.
 
 ### rev.ng
 
@@ -128,11 +146,12 @@ manually (no `decompiler-build` hook); see `docs/decompilers.md`.
 ## Files in this directory
 
 - `retdec.Dockerfile`, `reko.Dockerfile`, `r2dec.Dockerfile`,
-  `revng.Dockerfile`, `glaurung.Dockerfile` — the decompiler backend images.
+  `dq.Dockerfile`, `revng.Dockerfile`, `glaurung.Dockerfile` — the decompiler backend images.
 - `compile.Dockerfile` — the `decbench-compile` cross-compile image (see above).
 - `llm-agents.Dockerfile` — the claude-code/kimi-code container mode (see above).
 - `reko-decompile.sh` — Reko in-container driver (copied to `/opt/reko/decompile.sh`).
 - `r2dec-decompile.py` — r2dec in-container driver (copied to `/opt/`).
+- `dq-decompile.py` — dq in-container driver (copied to `/opt/`).
 - `revng-decompile.py` — rev.ng in-container driver (copied to `/opt/`).
 
 ## Notes / limitations

@@ -451,6 +451,7 @@ def test_only_native_evidence_backends_use_address_correspondence() -> None:
         "angr",
         "binja",
         "dewolf",
+        "dq",
         "ghidra",
         "ida",
         "kuna",

@@ -9,9 +9,12 @@ semantics are always exercised.
 from __future__ import annotations
 
 import json
+import pickle
 import runpy
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,8 +23,8 @@ import pytest
 
 from decbench.decompilers.dockerized import (
     _DOCKER_DIR,
-    _R2_DRIVER_CONTAINER_PATH,
     DockerizedDecompiler,
+    DqDecompiler,
     R2DecDecompiler,
     RekoDecompiler,
     RetDecDecompiler,
@@ -42,16 +45,21 @@ _GZIP = next((p for p in _GZIP_CANDIDATES if p.is_file()), _GZIP_CANDIDATES[0])
 
 
 def test_backends_register() -> None:
-    """Importing the module registers reko/retdec/r2dec."""
+    """Importing the module registers reko/retdec/r2dec/dq."""
     import decbench.decompilers.dockerized  # noqa: F401
 
     registered = set(DecompilerRegistry.list_registered())
-    assert {"reko", "retdec", "r2dec"} <= registered
+    assert {"reko", "retdec", "r2dec", "dq"} <= registered
 
 
 @pytest.mark.parametrize(
     "spec,cls",
-    [("reko", RekoDecompiler), ("retdec", RetDecDecompiler), ("r2dec", R2DecDecompiler)],
+    [
+        ("reko", RekoDecompiler),
+        ("retdec", RetDecDecompiler),
+        ("r2dec", R2DecDecompiler),
+        ("dq", DqDecompiler),
+    ],
 )
 def test_registry_get_returns_correct_class(spec: str, cls: type) -> None:
     import decbench.decompilers.dockerized  # noqa: F401
@@ -77,8 +85,11 @@ def test_is_available_false_when_no_docker(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.parametrize("image_present", [True, False])
-def test_r2dec_requires_pinned_image(monkeypatch: pytest.MonkeyPatch, image_present: bool) -> None:
-    dec = R2DecDecompiler()
+@pytest.mark.parametrize("cls", [R2DecDecompiler, DqDecompiler])
+def test_radare2_requires_pinned_image(
+    monkeypatch: pytest.MonkeyPatch, image_present: bool, cls: type
+) -> None:
+    dec = cls()
     monkeypatch.setattr(dec, "_image_present", lambda _image: image_present)
     assert dec.is_available() is image_present
 
@@ -496,6 +507,11 @@ def test_r2_code_inferred_variables_abstain_on_shadowed_names() -> None:
     assert all(variable.addresses == [] for variable in function.variables)
 
 
+def _write_records(work_dir: Path, command: str, records: list[dict[str, Any]]) -> None:
+    lines = [{"schema_version": 2, "command": command}, *records]
+    (work_dir / "out.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+
 def test_r2_docker_payload_populates_native_provenance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -504,15 +520,15 @@ def test_r2_docker_payload_populates_native_provenance(
 
     def fake_run(**kwargs: Any) -> subprocess.CompletedProcess[str]:
         work_dir = kwargs["work_dir"]
-        assert kwargs["args"] == ["/in/bin", "/work/out.json", "/work/targets.json"]
+        assert kwargs["args"] == ["/in/bin", "/work/out.jsonl", "/work/targets.json"]
         assert json.loads((work_dir / "targets.json").read_text()) == [0x1000]
         assert kwargs["readonly_mounts"] == [
-            (_DOCKER_DIR / "r2dec-decompile.py", _R2_DRIVER_CONTAINER_PATH)
+            (_DOCKER_DIR / "r2dec-decompile.py", "/opt/r2dec-decompile.py")
         ]
-        payload = {
-            "schema_version": 1,
-            "command": "pdd",
-            "functions": [
+        _write_records(
+            work_dir,
+            "pdd",
+            [
                 {
                     "addr": 0x1000,
                     "baddr": 0,
@@ -541,8 +557,7 @@ def test_r2_docker_payload_populates_native_provenance(
                     "variables": [],
                 },
             ],
-        }
-        (work_dir / "out.json").write_text(json.dumps(payload))
+        )
         return subprocess.CompletedProcess([], 0, "", "")
 
     monkeypatch.setattr(dec, "_run_docker", fake_run)
@@ -578,7 +593,7 @@ def test_r2_docker_rejects_legacy_unversioned_payload(
                 "code": "int f(void) { return 0; }",
             }
         ]
-        (kwargs["work_dir"] / "out.json").write_text(json.dumps(legacy_payload))
+        (kwargs["work_dir"] / "out.jsonl").write_text(json.dumps(legacy_payload) + "\n")
         return subprocess.CompletedProcess([], 0, "", "")
 
     monkeypatch.setattr(dec, "_run_docker", fake_run)
@@ -594,8 +609,7 @@ def test_r2_docker_rejects_non_pdd_payload(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(dec, "_image_present", lambda _image: True)
 
     def fake_run(**kwargs: Any) -> subprocess.CompletedProcess[str]:
-        payload = {"schema_version": 1, "command": "pdc", "functions": []}
-        (kwargs["work_dir"] / "out.json").write_text(json.dumps(payload))
+        _write_records(kwargs["work_dir"], "pdc", [])
         return subprocess.CompletedProcess([], 0, "", "")
 
     monkeypatch.setattr(dec, "_run_docker", fake_run)
@@ -604,6 +618,254 @@ def test_r2_docker_rejects_non_pdd_payload(monkeypatch: pytest.MonkeyPatch) -> N
     assert result.functions == {}
     assert result.decompiler.failed_functions == ["all"]
     assert "invalid command: pdc" in result.decompiler.extra["error"]
+
+
+_DQ_HELPER = (
+    "static inline uint64_t reflow_shr64(uint64_t a, uint64_t b) {\n    return a >> b;\n}\n\n"
+)
+
+
+def _pdqj(addr: int, **fields: Any) -> str:
+    """dq's JSON for a function that follows a helper and has one argument and one local."""
+    payload = {
+        "address": hex(addr),
+        "code": _DQ_HELPER
+        + f"int32_t fcn_{addr:08x}(int32_t arg1) {{\n"
+        + "    int32_t var_4h = arg1;\n    return var_4h;\n}\n",
+        "lineAddresses": [None, None, None, None, None, hex(addr + 4), hex(addr + 6), None],
+        "stackLocations": [{"name": "var_4h", "base": "rbp", "offset": -4}],
+        **fields,
+    }
+    return json.dumps(payload)
+
+
+def _run_driver(
+    monkeypatch: pytest.MonkeyPatch,
+    script: str,
+    args: list[str],
+    functions: list[dict[str, Any]],
+    command: Callable[[str], str],
+    *,
+    arch: str = "x86",
+    bits: int = 64,
+) -> None:
+    """Run an in-container driver against a fake radare2."""
+    replies = {"ij": {"bin": {"arch": arch, "bits": bits, "baddr": 0}}, "aflj": functions}
+    r2 = SimpleNamespace(cmd=command, cmdj=replies.get, quit=lambda: None)
+    monkeypatch.setitem(sys.modules, "r2pipe", SimpleNamespace(open=lambda *_a, **_k: r2))
+    monkeypatch.setattr(sys, "argv", [script, *args])
+    assert runpy.run_path(str(_DOCKER_DIR / script))["main"]() == 0
+
+
+def _dq_on_fake_r2(
+    monkeypatch: pytest.MonkeyPatch,
+    functions: list[dict[str, Any]],
+    command: Callable[[str], str],
+    **driver_options: Any,
+) -> DqDecompiler:
+    """A dq backend whose container is the real driver running against a fake radare2."""
+    dec = DqDecompiler()
+
+    def run(**kwargs: Any) -> subprocess.CompletedProcess[str]:
+        work_dir = kwargs["work_dir"]
+        args = [arg.replace("/work/", f"{work_dir}/") for arg in kwargs["args"]]
+        _run_driver(
+            monkeypatch,
+            "dq-decompile.py",
+            args,
+            functions,
+            lambda cmd: "pdqj" if cmd == "pdq?" else command(cmd),
+            **driver_options,
+        )
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    common = "decbench.decompilers.dockerized.raw_common"
+    monkeypatch.setattr(dec, "_image_present", lambda _image: True)
+    monkeypatch.setattr(dec, "_run_docker", run)
+    monkeypatch.setattr(f"{common}.elf_min_vaddr", lambda _path: 0)
+    monkeypatch.setattr(f"{common}.elf_text_ranges", lambda _path: None)
+    return dec
+
+
+def _r2_function(addr: int, name: str | None = None, **fields: Any) -> dict[str, Any]:
+    return {"addr": addr, "name": name or f"fcn.{addr:08x}", "size": 0x10, "bits": 64, **fields}
+
+
+def _pdqj_reply(cmd: str) -> str:
+    return _pdqj(int(cmd.split()[1], 0)) if cmd.startswith("pdqj ") else ""
+
+
+def test_dq_provenance_survives_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    dec = _dq_on_fake_r2(monkeypatch, [_r2_function(0x1000), _r2_function(0x2000)], _pdqj_reply)
+    result = dec.decompile_binary(Path("/nonexistent/bin"), function_names={0x1000, 0x2000})
+
+    assert {name: fd.address for name, fd in result.functions.items()} == {
+        "fcn_00001000": 0x1000,
+        "fcn_00002000": 0x2000,
+    }
+    function = result.functions["fcn_00001000"]
+    assert [mapping.model_dump() for mapping in function.line_mappings] == [
+        {"line_number": 6, "addresses": [0x1004]},
+        {"line_number": 7, "addresses": [0x1006]},
+    ]
+    argument, local = function.variables
+    assert (argument.name, argument.arg_index, argument.stack_offset) == ("arg1", 0, None)
+    assert (local.name, local.type, local.stack_offset) == ("var_4h", "int32_t", -4)
+    assert local.addresses == [0x1004, 0x1006]
+
+
+def test_dq_keeps_one_stack_base_and_zero_offsets(monkeypatch: pytest.MonkeyPatch) -> None:
+    code = (
+        "int f(void) {\n    int a = 1;\n    int b = 2;\n    int c = 3;\n    return a + b + c;\n}\n"
+    )
+    locations = [
+        {"name": "a", "base": "rsp", "offset": 0},
+        {"name": "b", "base": "rsp", "offset": 4},
+        {"name": "c", "base": "rbp", "offset": -4},
+        {"name": "no_base", "offset": 8},
+    ]
+    reply = _pdqj(0x1000, code=code, lineAddresses=[], stackLocations=locations)
+    dec = _dq_on_fake_r2(monkeypatch, [_r2_function(0x1000)], lambda _cmd: reply)
+    function = dec.decompile_binary(Path("/nonexistent/bin")).functions["f"]
+    assert {v.name: v.stack_offset for v in function.variables} == {"a": 0, "b": 4, "c": None}
+
+
+def test_dq_normalizes_thumb_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    dec = _dq_on_fake_r2(
+        monkeypatch, [_r2_function(0x1001, bits=16)], _pdqj_reply, arch="arm", bits=32
+    )
+    result = dec.decompile_binary(Path("/nonexistent/bin"), function_names={0x1000})
+    function = result.functions["fcn_00001001"]
+    assert function.address == 0x1000
+    assert [mapping.addresses for mapping in function.line_mappings] == [[0x1004], [0x1006]]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "",
+        "TypeError: cannot read property",
+        "null",
+        _pdqj(0x2000),
+        _pdqj(0x1000, code="/* no body */"),
+        _pdqj(0x1000, lineAddresses="0x1004"),
+    ],
+)
+def test_dq_reports_invalid_replies_as_failures(
+    monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    dec = _dq_on_fake_r2(monkeypatch, [_r2_function(0x1000)], lambda _cmd: reply)
+    result = dec.decompile_binary(Path("/nonexistent/bin"), function_names={0x1000})
+    assert result.functions == {}
+    assert result.decompiler.failed_functions == ["sub_1000"]
+
+
+def test_dq_keeps_a_targeted_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
+    functions = [
+        _r2_function(0x1000, "entry0"),
+        _r2_function(0x2000, "entry.init0"),
+        _r2_function(0x3000),
+    ]
+    dec = _dq_on_fake_r2(monkeypatch, functions, _pdqj_reply)
+
+    targeted = dec.decompile_binary(Path("/nonexistent/bin"), function_names={0x1000, 0x3000})
+    assert {fd.address for fd in targeted.functions.values()} == {0x1000, 0x3000}
+
+    untargeted = dec.decompile_binary(Path("/nonexistent/bin"))
+    assert {fd.address for fd in untargeted.functions.values()} == {0x3000}
+
+
+@pytest.mark.parametrize("targets,expected", [([0x1000], [0x1000]), (None, [0x3000])])
+def test_r2dec_driver_keeps_only_targeted_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    targets: list[int] | None,
+    expected: list[int],
+) -> None:
+    out = tmp_path / "out.jsonl"
+    args = ["bin", str(out)]
+    if targets is not None:
+        (tmp_path / "targets.json").write_text(json.dumps(targets))
+        args.append(str(tmp_path / "targets.json"))
+
+    def command(cmd: str) -> str:
+        return "decompile" if cmd == "pdd?" else "int f(void) { return 0; }"
+
+    functions = [_r2_function(0x1000, "entry0"), _r2_function(0x3000)]
+    _run_driver(monkeypatch, "r2dec-decompile.py", args, functions, command)
+    _header, *records = map(json.loads, out.read_text().splitlines())
+    assert [record["addr"] for record in records] == expected
+
+
+def test_dq_single_function_is_found_by_its_requested_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dec = _dq_on_fake_r2(monkeypatch, [_r2_function(0x1000), _r2_function(0x2000)], _pdqj_reply)
+    code = dec.decompile_function(Path("/nonexistent/stripped"), "count", 0x1000)
+    assert code is not None
+    assert "int32_t count(int32_t arg1) {" in code
+    assert "fcn_00001000" not in code
+
+
+def test_r2_functions_requested_under_one_name_are_all_kept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dec = _dq_on_fake_r2(monkeypatch, [_r2_function(0x1000), _r2_function(0x2000)], _pdqj_reply)
+    result = dec.decompile_binary(
+        Path("/nonexistent/bin"), functions=[("init", 0x1000), ("init", 0x2000)]
+    )
+    assert {key: fd.address for key, fd in result.functions.items()} == {
+        "init": 0x1000,
+        "init@0x2000": 0x2000,
+    }
+
+
+def test_dq_keeps_functions_finished_before_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The third function hangs until the host has checkpointed the first two."""
+    progress_path = tmp_path / "progress.pkl"
+    checkpoints = []
+
+    def command(cmd: str) -> str:
+        if cmd != "pdqj 0x3000":
+            return _pdqj_reply(cmd)
+        deadline = time.monotonic() + 10
+        while not progress_path.is_file() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        checkpoints.append(pickle.loads(progress_path.read_bytes()))
+        raise subprocess.TimeoutExpired("docker", 1)
+
+    functions = [_r2_function(addr) for addr in (0x1000, 0x2000, 0x3000)]
+    dec = _dq_on_fake_r2(monkeypatch, functions, command)
+    monkeypatch.setattr(
+        "decbench.decompilers.dockerized.raw_common.PROGRESS_MIN_INTERVAL_SECONDS", 0.01
+    )
+    result = dec.decompile_binary(Path("/nonexistent/bin"), progress_path=progress_path)
+
+    finished = {"fcn_00001000", "fcn_00002000"}
+    assert set(checkpoints[0].functions) == finished
+    assert checkpoints[0].decompiler.extra["partial"] is True
+    assert set(result.functions) == finished
+    assert result.decompiler.timeout_occurred is True
+    assert "partial" not in result.decompiler.extra
+    assert set(pickle.loads(progress_path.read_bytes()).functions) == finished
+
+
+def test_r2_records_survive_a_crash_mid_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    dec = _dq_on_fake_r2(monkeypatch, [], _pdqj_reply)
+
+    def crash(**kwargs: Any) -> subprocess.CompletedProcess[str]:
+        record = {"addr": 0x1000, "name": "fcn.00001000", "code": "int f(void) { return 1; }"}
+        _write_records(kwargs["work_dir"], "pdq", [record])
+        with (kwargs["work_dir"] / "out.jsonl").open("a") as out:
+            out.write('{"addr": 8192, "na')
+        return subprocess.CompletedProcess([], 137, "", "Killed")
+
+    monkeypatch.setattr(dec, "_run_docker", crash)
+    result = dec.decompile_binary(Path("/nonexistent/bin"))
+    assert set(result.functions) == {"f"}
+    assert "rc=137" in result.decompiler.extra["error"]
 
 
 @pytest.mark.skipif(not _GZIP.is_file(), reason="sample gzip binary not present")
